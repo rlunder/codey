@@ -106,8 +106,7 @@ def lookup(ref):
         "links": [{"label": "Open in Jira", "url": url}] if url else [],
         "refs": refs,
         "branches": [key],
-        "note": f"Jira {key} \"{f['summary']}\": {status}, {f['issuetype']['name']}, assignee "
-                + (f.get("assignee") or {}).get("displayName", "unassigned") + (f", {url}" if url else ""),
+        "note": f"{key} \"{f['summary']}\"",
     }]}
 
 

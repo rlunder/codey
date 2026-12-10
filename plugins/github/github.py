@@ -129,9 +129,7 @@ def pr_card(repo, d):
         "links": [{"label": "Open in GitHub", "url": d["url"]}],
         "refs": [],
         "branches": [d["headRefName"]],
-        "note": f"PR {repo}#{d['number']} \"{d['title']}\": {state['label']}"
-                + (f", checks {text}" if text else "") + (f", {review.lower()}" if review else "")
-                + f", branch {d['headRefName']} → {d['baseRefName']}, {d['url']}",
+        "note": f"PR {repo}#{d['number']} \"{d['title']}\"",
     }
 
 
@@ -153,7 +151,7 @@ def issue_card(repo, d):
         "links": [{"label": "Open in GitHub", "url": d["url"]}],
         "refs": [],
         "branches": [],
-        "note": f"Issue {repo}#{d['number']} \"{d['title']}\": {state['label']}, {d['url']}",
+        "note": f"Issue {repo}#{d['number']} \"{d['title']}\"",
     }
 
 
@@ -279,7 +277,7 @@ def work(repo, detail):
     passed = [c for c in listed if c["tone"] == "good"]
     running = [c for c in listed if c["tone"] == "warn"]
     for c in failed:
-        c["note"] = f"Check \"{c['name']}\" failed on PR {github}#{d['number']} ({d['url']})"
+        c["note"] = f"Check \"{c['name']}\" failed on PR {github}#{d['number']}"
         if detail:
             c["lines"] = failure_lines(github, c)
             if c["lines"]:
