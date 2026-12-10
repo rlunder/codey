@@ -158,6 +158,22 @@ pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Co
     claude.add(&folder);
     page.add(&claude);
 
+    let updates = adw::PreferencesGroup::builder().title("Updates").build();
+    let check = adw::SwitchRow::builder()
+        .title("Check for new versions")
+        .subtitle("Once a day, codey asks GitHub for the latest release and shows it in the main menu. Nothing else is sent.")
+        .active(config.borrow().check_updates)
+        .build();
+    {
+        let (config, save) = (config.clone(), save.clone());
+        check.connect_active_notify(move |r| {
+            config.borrow_mut().check_updates = r.is_active();
+            save();
+        });
+    }
+    updates.add(&check);
+    page.add(&updates);
+
     let stage = adw::PreferencesGroup::builder().title("Stage history").description("How much of the stage's history codey keeps on disk.").build();
     let spin = |title: &str, subtitle: &str, lo: f64, hi: f64, step: f64, digits: u32, value: f64, set: fn(&mut Config, f64)| {
         let row = adw::SpinRow::with_range(lo, hi, step);

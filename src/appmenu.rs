@@ -177,6 +177,9 @@ impl App {
         view.append_item(&zoom);
         menu.append_section(None, &view);
         let app = gio::Menu::new();
+        if let Some(r) = self.update.borrow().as_ref() {
+            app.append_item(&item(&format!("Update to codey {}…", r.version), "win.update", None));
+        }
         app.append_item(&item("Settings", "win.settings", None));
         app.append_item(&item("Keyboard shortcuts", "win.shortcuts", None));
         app.append_item(&item("Check codey", "win.doctor", None));
@@ -191,6 +194,11 @@ impl App {
     pub(crate) fn menu_button(self: &Rc<Self>) -> gtk::MenuButton {
         let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").popover(&popover).build();
+        self.menu_buttons.borrow_mut().push(button.downgrade());
+        if let Some(r) = self.update.borrow().as_ref() {
+            button.add_css_class("accent");
+            button.set_tooltip_text(Some(&format!("Main menu · codey {} is available", r.version)));
+        }
         let zoom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         zoom.set_margin_start(12);
         zoom.set_margin_end(12);
@@ -397,7 +405,7 @@ impl App {
         });
     }
 
-    fn restart_codey(&self) {
+    pub(crate) fn restart_codey(&self) {
         let Some(tab) = self.current_tab() else { return };
         *self.restart_from.borrow_mut() = Some(tab.uid.clone());
         self.try_restart();
@@ -436,6 +444,7 @@ impl App {
         crate::add_action(self, window, "doctor", |app| app.check_codey());
         crate::add_action(self, window, "restart-codey", |app| app.restart_codey());
         crate::add_action(self, window, "about", |app| app.show_about());
+        crate::add_action(self, window, "update", |app| app.show_update());
     }
 }
 

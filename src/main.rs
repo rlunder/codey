@@ -18,6 +18,7 @@ mod mcp;
 mod menu;
 mod narrate;
 mod pane;
+mod update;
 mod plugin;
 mod record;
 mod refcard;
@@ -133,6 +134,9 @@ struct App {
     runtime_findings: RefCell<Vec<doctor::Finding>>,
     plugins: RefCell<Rc<Vec<plugin::Plugin>>>,
     plugins_loaded: Cell<bool>,
+    update: RefCell<Option<update::Release>>,
+    update_checking: Cell<bool>,
+    menu_buttons: RefCell<Vec<glib::WeakRef<gtk::MenuButton>>>,
     instructions_waiting: RefCell<Vec<gio::SocketConnection>>,
     ref_terms: RefCell<Vec<glib::WeakRef<vte::Terminal>>>,
     badges_running: Cell<bool>,
@@ -1047,6 +1051,9 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         runtime_findings: RefCell::new(Vec::new()),
         plugins: RefCell::new(Rc::new(Vec::new())),
         plugins_loaded: Cell::new(false),
+        update: RefCell::new(None),
+        update_checking: Cell::new(false),
+        menu_buttons: RefCell::new(Vec::new()),
         instructions_waiting: RefCell::new(Vec::new()),
         ref_terms: RefCell::new(Vec::new()),
         badges_running: Cell::new(false),
@@ -1061,6 +1068,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     appmenu::set_accels(gapp);
     app.start_socket();
     app.load_plugins();
+    app.start_update_checks();
     app.register_file_scheme();
     watch_for_shutdown(&app);
 
@@ -1719,7 +1727,7 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
 
 fn usage() {
     println!(
-        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file on the stage\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
+        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n  codey --version        print the version\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file on the stage\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
     );
 }
 
@@ -1785,6 +1793,10 @@ fn main() -> glib::ExitCode {
         }
         Some("--list-json") => {
             print_listing();
+            return glib::ExitCode::SUCCESS;
+        }
+        Some("--version" | "-V") => {
+            println!("codey {}", env!("CARGO_PKG_VERSION"));
             return glib::ExitCode::SUCCESS;
         }
         Some("--help" | "-h") => {

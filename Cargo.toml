@@ -16,6 +16,7 @@ futures-channel = "0.3"
 webkit = { package = "webkit6", version = "0.6", features = ["v2_48"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 syntect = { version = "5", default-features = false, features = ["html", "parsing", "regex-onig"] }
+minisign-verify = "0.2"
 two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
 
 [profile.release]

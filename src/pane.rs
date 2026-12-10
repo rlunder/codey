@@ -550,6 +550,10 @@ impl App {
                     None => json!({ "ok": false, "error": "no text field has focus" }),
                 })
             }
+            "debug-update" => {
+                self.set_update(Some(crate::update::Release::pretend(req["version"].as_str().unwrap_or_default())));
+                Some(json!({ "ok": true, "result": "update shown" }))
+            }
             "debug-ref" => {
                 let text = req["text"].as_str().unwrap_or_default();
                 let (w, h) = (tab.term.width() as f64, tab.term.height() as f64);

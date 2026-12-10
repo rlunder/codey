@@ -86,6 +86,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "minisign-verify",
  "onig",
  "pulldown-cmark",
  "serde",
@@ -558,6 +559,12 @@ checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"

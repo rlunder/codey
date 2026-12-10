@@ -21,22 +21,38 @@ codey is an independent project, not made by or affiliated with Anthropic. It ru
 
 ### Requirements
 
-- **Linux** with a recent GTK desktop (developed on GNOME under Wayland; X11 works too).
+- **Linux** with a recent GTK desktop: **GTK 4.18, libadwaita 1.6, VTE 0.76 (GTK 4) and WebKitGTK 6.0 2.48** or newer. Debian 13, Ubuntu 25.04, Fedora 42 and later have them. Developed on GNOME under Wayland; X11 works too.
 - **[Claude Code](https://docs.claude.com/en/docs/claude-code)** installed, with `claude` on your `PATH` and logged in. codey starts `claude` through your login shell (`$SHELL -ic`), so a `claude` installed with nvm is found too.
-- **Rust** 1.85 or newer, to build it (install with [rustup](https://rustup.rs)).
-- **GTK 4.18, libadwaita 1.6, VTE 0.76 (GTK 4) and WebKitGTK 6.0 2.48** or newer, with their development files. Ubuntu 25.04 and Fedora 42 and later have them:
-
-  ```sh
-  # Ubuntu / Debian
-  sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libwebkitgtk-6.0-dev
-  # Fedora
-  sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel vte291-gtk4-devel webkitgtk6.0-devel
-  ```
-
 - **Optional:** [`gh`](https://cli.github.com) logged in, for GitHub pull requests and issues, and [`jira`](https://github.com/ankitpokhrel/jira-cli) configured, for Jira issues (see [References and plug-ins](#references-and-plug-ins)). Each is used only if it's there.
 - **Optional:** `ffmpeg` (preview frames for videos on the stage) and `git` (the files panel's branch and changes; you have it already if you use Claude Code on repositories).
 
-### Build and install
+### Download
+
+Get codey from the [latest release](https://github.com/rlunder/codey/releases/latest). Pick one:
+
+- **The tarball, for your user only (no root), and codey can update itself:**
+
+  ```sh
+  tar -xzf codey-*-x86_64-linux.tar.gz
+  ./codey-*-x86_64-linux/install.sh
+  ```
+
+  This puts `codey` in `~/.local/bin` and adds it to your app grid. `install.sh --uninstall` removes it again.
+- **Debian and Ubuntu:** `sudo apt install ./codey_*_amd64.deb`
+- **Fedora:** `sudo dnf install ./codey-*.x86_64.rpm`
+
+The packages pull in the libraries codey needs. Each file has a minisign signature (`.minisig`) and a build provenance record, and `SHA256SUMS` lists the checksums.
+
+### Build from source
+
+You need **Rust** 1.85 or newer ([rustup](https://rustup.rs)) and the libraries' development files:
+
+```sh
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libwebkitgtk-6.0-dev
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel vte291-gtk4-devel webkitgtk6.0-devel
+```
 
 ```sh
 git clone https://github.com/rlunder/codey.git
@@ -56,19 +72,17 @@ The launcher runs `codey` by name, so `~/.cargo/bin` must be on the `PATH` your 
 
 ### Updating
 
-```sh
-cd codey
-git pull
-cargo install --path . --locked
-```
+codey checks GitHub for a new release once a day (turn it off under **Settings → Updates**). When there is one, the main menu button turns orange and the menu offers **Update to codey X…**:
 
-Then restart codey. Your tabs come back. From inside a codey tab, `codey restart` does it for you: it waits until every other tab's Claude is idle, then restarts on the new build (see [Restarting on a new build](#restarting-on-a-new-build)).
+- **Installed from the tarball:** **Update and restart** downloads the new tarball, checks its signature against the release key built into codey (and that the signature was made for this file of this version), runs its `install.sh`, keeps the old binary as `codey.old` next to the new one, and restarts codey once no tab's Claude is busy. Your tabs come back. If anything doesn't check out, nothing is changed.
+- **Installed from a package:** install the new `.deb` or `.rpm` from the release page.
+- **Built from source:** `git pull && cargo install --path . --locked` in your codey folder, then restart codey. From inside a codey tab, `codey restart` does it for you: it waits until every other tab's Claude is idle, then restarts on the new build (see [Restarting on a new build](#restarting-on-a-new-build)).
 
 ### Uninstalling
 
+Remove the program the way you installed it (`install.sh --uninstall`, your package manager, or `cargo uninstall codey` plus the launcher and icons you copied). Then, to remove what codey keeps:
+
 ```sh
-cargo uninstall codey
-rm ~/.local/share/applications/codey.desktop ~/.local/share/icons/hicolor/*/apps/io.github.codey*.svg
 rm -r ~/.local/state/codey ~/.cache/codey ~/.config/codey   # tabs, stage history, search index, settings
 ```
 
@@ -130,6 +144,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
 - `new_tab_folder` is where new tabs start (empty means home, as does a folder that no longer exists). `codey --new` without a folder uses the folder it was run from.
+- `check_updates` turns the daily check for a new release on or off (see [Updating](#updating)).
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
 
 codey keeps its tabs in `~/.local/state/codey/tabs.json`. Each time the number of tabs drops, the previous state is saved in `~/.local/state/codey/history/<unix-time>.json` (the last 30); copy one over `tabs.json` while codey is closed to get those tabs back.
@@ -328,7 +343,9 @@ A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder t
 
 # Development
 
-`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, open a reference's card with `codey debug ref DUT-1751`, send real mouse clicks through the broadway page with headless Chrome's DevTools protocol (`Input.dispatchMouseEvent`), and screenshot `http://127.0.0.1:8087/` with headless Chrome.
+`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, open a reference's card with `codey debug ref DUT-1751`, pretend a release exists with `codey debug update 9.9.9` (to see the update menu and dialog), send real mouse clicks through the broadway page with headless Chrome's DevTools protocol (`Input.dispatchMouseEvent`), and screenshot `http://127.0.0.1:8087/` with headless Chrome.
+
+**Making a release.** Once, run `packaging/make-release-key.sh` (needs `minisign` and `gh`): it makes the signing key, puts the public half in `assets/release-key.pub` (commit it; codey installs only releases signed with it) and the secret half in the repository's `MINISIGN_SECRET_KEY` secret. For each release: set the version in `Cargo.toml`, commit, and push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds on Debian 13 (so the binary runs there and on anything newer), packs the tarball, `.deb` and `.rpm` with `packaging/package.sh`, signs them, records build provenance and opens a **draft** release; check its notes and publish it, and codeys out there see it within a day. Running the workflow by hand only builds, and keeps the files as an artifact. `CODEY_TEST_RELEASE=<folder> cargo test -- --ignored` installs a tarball signed with the test key in `src/update.rs` into a scratch folder, to test the updater end to end.
 
 Working on the GNOME extension: `gnome-extension/tools/deploy.sh` hot-reloads changes to its `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
 
