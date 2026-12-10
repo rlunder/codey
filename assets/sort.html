@@ -30,30 +30,35 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45
 .bag h2 .k { font: 600 10.5px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--dim); }
 .bag h2 .n { margin-left: auto; color: var(--dim); font-weight: 400; }
 .items { padding: 6px; display: flex; flex-direction: column; gap: 5px; min-height: 40px; }
-.item { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: grab; user-select: none; }
+.item { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: grab; user-select: none; -webkit-user-select: none; }
 .item.sel { border-color: var(--mod); background: color-mix(in srgb, var(--mod) 14%, var(--card)); }
 .item.focus { outline: 2px solid color-mix(in srgb, var(--mod) 60%, transparent); outline-offset: 1px; }
 .item.moved { border-left: 3px solid var(--accent); }
 .item.dragging, .rrow.dragging { opacity: .35; }
-.ghost { position: fixed; z-index: 10; pointer-events: none; transform: rotate(-1.5deg); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.ghost { position: fixed; z-index: 10; pointer-events: none; margin: 0; transform: rotate(-1deg); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
 .ghost .count { position: absolute; right: -8px; top: -8px; background: var(--mod); color: #fff; border-radius: 99px; font-size: 10.5px; font-weight: 700; padding: 0 6px; }
-body.dragging-now, body.dragging-now * { cursor: grabbing !important; user-select: none; }
-.bag, .items, .bag h2, .rrow, .cut, td { user-select: none; }
+body.dragging-now, body.dragging-now * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.bag, .items, .bag h2, .rrow, .cut, td { user-select: none; -webkit-user-select: none; }
 .item .t { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .addbag { margin-top: 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); padding: 8px; text-align: center; cursor: pointer; }
 .addbag:hover { border-color: var(--dim); color: var(--fg); }
 .rank { max-width: 720px; }
-.rrow { display: flex; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 5px; cursor: grab; user-select: none; }
+.rrow { display: flex; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 5px; cursor: grab; user-select: none; -webkit-user-select: none; }
 .rrow.focus { outline: 2px solid color-mix(in srgb, var(--mod) 60%, transparent); outline-offset: 1px; }
 .rrow.dragging { opacity: .35; }
 .rrow .pos { font: 700 13px ui-monospace, monospace; color: var(--dim); width: 24px; text-align: right; }
 .rrow .grip { color: var(--dim); }
 .rrow .body { flex: 1; min-width: 0; }
 .delta { font: 600 11px ui-monospace, monospace; white-space: nowrap; } .up { color: var(--good); } .down { color: var(--bad); }
-.cut { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 11.5px; margin: 8px 0; cursor: grab; user-select: none; }
+.cut { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 11.5px; margin: 8px 0; cursor: grab; user-select: none; -webkit-user-select: none; }
 .cut::before, .cut::after { content: ""; flex: 1; border-top: 1px dashed var(--accent); }
 .cut.dragging { opacity: .35; }
 .dropline { height: 0; border-top: 2px solid var(--accent); margin: -3px 0 3px; }
+.rrow.slot, .cut.slot { background: transparent; border: 2px dashed var(--accent); opacity: 1; }
+.rrow.slot > *, .cut.slot > * { visibility: hidden; }
+.cut.slot { border-width: 0; border-top: 2px dashed var(--accent); }
+.landed { animation: landed 1.6s ease-out; }
+@keyframes landed { 0%, 25% { background: color-mix(in srgb, var(--accent) 35%, var(--card)); box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
 table { border-collapse: collapse; width: 100%; }
 th { font-size: 11.5px; color: var(--dim); font-weight: 600; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
 th.c { text-align: center; width: 1%; white-space: nowrap; padding: 6px 10px; } td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -181,6 +186,7 @@ const SPEC = /*SPEC*/{};
     if (locked || !ids.length) return;
     remember();
     for (const id of ids) place.set(id, bag);
+    landed = new Set(ids);
     render();
   }
 
@@ -188,6 +194,8 @@ const SPEC = /*SPEC*/{};
   function draggable(node, id) {
     node.addEventListener('pointerdown', e => {
       if (locked || e.button !== 0 || e.target.closest('.ref,.where,textarea,input')) return;
+      e.preventDefault();
+      getSelection()?.removeAllRanges();
       drag = { id, node, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId };
     });
   }
@@ -204,27 +212,35 @@ const SPEC = /*SPEC*/{};
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
       drag.started = true;
       dragIds = layout === 'bags' && sel.has(drag.id) ? [...sel] : [drag.id];
-      drag.node.classList.add('dragging');
       const g = drag.node.cloneNode(true);
-      g.className = `${drag.node.className.replace('dragging', '')} ghost`;
-      g.style.width = `${Math.min(drag.node.offsetWidth, 320)}px`;
+      g.classList.add('ghost');
+      g.style.transform = '';
+      drag.node.classList.add(layout === 'rank' ? 'slot' : 'dragging');
+      const r = drag.node.getBoundingClientRect();
+      drag.dx = drag.x - r.left; drag.dy = drag.y - r.top;
+      g.style.width = `${r.width}px`;
       if (dragIds.length > 1) g.append(el('span', 'count', String(dragIds.length)));
       document.body.append(g);
       drag.ghost = g;
       document.body.classList.add('dragging-now');
     }
-    drag.ghost.style.left = `${e.clientX + 8}px`;
-    drag.ghost.style.top = `${e.clientY + 8}px`;
+    drag.ghost.style.left = `${e.clientX - drag.dx}px`;
+    drag.ghost.style.top = `${e.clientY - drag.dy}px`;
     clearMarks();
     const t = dropTarget(e.clientX, e.clientY);
     if (t.bag) t.bag.classList.add('over');
-    if (t.row && t.row !== drag.node) {
-      const r = t.row.getBoundingClientRect();
-      const after = e.clientY > r.top + r.height / 2;
-      const line = el('div', 'dropline');
-      after ? t.row.after(line) : t.row.before(line);
-      drag.rowTarget = Number(t.row.dataset.index) + (after ? 1 : 0);
-    } else drag.rowTarget = null;
+    if (layout === 'rank') {
+      const box = drag.node.parentNode;
+      const others = [...box.children].filter(n => n !== drag.node && n.dataset.key);
+      const next = others.find(n => { const r = n.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+      if ((next || null) !== drag.node.nextElementSibling) {
+        const before = rects();
+        box.insertBefore(drag.node, next || null);
+        slide(before);
+      }
+      const keys = [...box.children].filter(n => n.dataset.key).map(n => n.dataset.key);
+      drag.rowTarget = keys.indexOf(drag.id);
+    }
     if (e.clientY < 60) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 30) window.scrollBy(0, 12);
   });
   document.addEventListener('pointerup', e => {
@@ -232,17 +248,18 @@ const SPEC = /*SPEC*/{};
     drag = null;
     if (!d?.started) return;
     d.ghost?.remove();
-    d.node.classList.remove('dragging');
+    d.node.classList.remove('dragging', 'slot');
     document.body.classList.remove('dragging-now');
     const t = dropTarget(e.clientX, e.clientY);
     clearMarks();
     if (layout === 'bags' && t.bag) moveTo(dragIds, t.bag.dataset.bag);
-    else if (layout === 'rank' && d.rowTarget !== null && d.rowTarget !== undefined) moveRow(d.id, d.rowTarget);
+    else if (layout === 'rank' && d.rowTarget !== undefined) moveRow(d.id, d.rowTarget, true);
     else render();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
   });
   let suppressClick = false;
+  document.addEventListener('selectstart', e => { if (drag) e.preventDefault(); });
 
   function renderBags(wrap) {
     const grid = el('div', 'bags');
@@ -262,6 +279,7 @@ const SPEC = /*SPEC*/{};
         card.addEventListener('click', e => { if (!suppressClick) select(it.id, e); });
         card.addEventListener('dblclick', () => { editing = it.id; render(); });
         draggable(card, it.id);
+        card.dataset.key = it.id;
         list.append(card);
       }
       bag.dataset.bag = b.id;
@@ -301,6 +319,7 @@ const SPEC = /*SPEC*/{};
       if (id === '__limit__') {
         const cut = el('div', 'cut', SPEC.limit?.label || 'limit');
         draggable(cut, '__limit__');
+        cut.dataset.key = '__limit__';
         dropAt(cut, index);
         box.append(cut);
         return;
@@ -318,6 +337,7 @@ const SPEC = /*SPEC*/{};
       row.addEventListener('click', e => { if (!suppressClick) select(id, e); });
       row.addEventListener('dblclick', () => { editing = id; render(); });
       draggable(row, id);
+      row.dataset.key = id;
       dropAt(row, index);
       box.append(row);
     });
@@ -325,16 +345,18 @@ const SPEC = /*SPEC*/{};
     wrap.append(el('div', 'hint', `Drag or Alt+↑/↓ to reorder · arrows show moves from Claude's order${limit !== null ? ' · drag the dashed line too' : ''} · N or double-click adds a note`));
   }
 
-  function moveRow(id, target) {
+  function moveRow(id, target, final) {
     if (locked || !id) return;
-    remember();
     const rows = [...order];
     if (limit !== null) rows.splice(limit, 0, '__limit__');
     const from = rows.indexOf(id);
     rows.splice(from, 1);
-    rows.splice(target > from ? target - 1 : target, 0, id);
+    rows.splice(final ? target : target > from ? target - 1 : target, 0, id);
+    if (rows.indexOf(id) === from) { render(); return; }
+    remember();
     if (id === '__limit__') limit = rows.indexOf('__limit__');
     order = rows.filter(r => r !== '__limit__');
+    landed = new Set([id]);
     render();
   }
 
@@ -367,11 +389,35 @@ const SPEC = /*SPEC*/{};
     wrap.append(el('div', 'hint', `Click a cell or press 1–${Math.min(9, bags.length)} on the selected row · ↑/↓ moves between rows · N or double-click adds a note · an outlined circle is Claude's pick you changed`));
   }
 
+  let landed = new Set();
+  function rects() {
+    const m = new Map();
+    for (const n of document.querySelectorAll('[data-key]')) m.set(n.dataset.key, n.getBoundingClientRect());
+    return m;
+  }
+  function slide(before) {
+    for (const n of document.querySelectorAll('[data-key]')) {
+      const a = before.get(n.dataset.key);
+      if (!a) continue;
+      const b = n.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (!dx && !dy) continue;
+      n.style.transition = 'none';
+      n.style.transform = `translate(${dx}px, ${dy}px)`;
+      n.getBoundingClientRect();
+      n.style.transition = 'transform .22s ease';
+      n.style.transform = '';
+    }
+  }
   function render() {
     const wrap = $('wrap');
+    const before = rects();
     wrap.replaceChildren();
     document.body.classList.toggle('locked', locked);
     ({ bags: renderBags, rank: renderRank, table: renderTable })[layout](wrap);
+    for (const n of wrap.querySelectorAll('[data-key]')) if (landed.has(n.dataset.key)) n.classList.add('landed');
+    landed = new Set();
+    slide(before);
     status();
     const f = wrap.querySelector('.focus');
     if (f && scrollFocus) {
