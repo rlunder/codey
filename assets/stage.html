@@ -351,6 +351,14 @@ button { font: inherit; }
       $('askpanel').hidden = true;
     },
   };
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || d.codeySort === undefined) return;
+    const frame = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === e.source);
+    if (!frame) return;
+    const r = frame.getBoundingClientRect();
+    post({ type: 'sort', sort: d.codeySort, entry: current, kind: d.kind, result: d.result, text: d.text, path: d.path, line: d.line, x: (d.x || 0) + r.left, y: (d.y || 0) + r.top });
+  });
   post({ type: 'ready' });
 })();
 </script>

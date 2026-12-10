@@ -9,6 +9,11 @@ use std::rc::Rc;
 use vte::prelude::*;
 use webkit::prelude::*;
 
+pub struct PendingSort {
+    pub conn: gio::SocketConnection,
+    pub entry: u64,
+}
+
 pub struct PendingAsk {
     pub tab: String,
     pub conn: gio::SocketConnection,
@@ -251,6 +256,48 @@ impl App {
         };
         match req["cmd"].as_str().unwrap_or_default() {
             "open" | "show" | "watch" => self.tab_command(&tab, req),
+            "sort" => {
+                let id = self.ask_seq.get() + 1;
+                self.ask_seq.set(id);
+                let mut spec = req["spec"].clone();
+                if spec["items"].as_array().is_none_or(|a| a.is_empty()) {
+                    return err("sort needs items".into());
+                }
+                spec["id"] = id.into();
+                let html = include_str!("../assets/sort.html").replace("/*SPEC*/{}", &spec.to_string().replace("</", "<\\/"));
+                let dir = std::env::temp_dir().join("codey-sort");
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join(format!("sort-{}-{id}.html", std::process::id()));
+                if let Err(e) = std::fs::write(&path, html) {
+                    return err(format!("{}: {e}", path.display()));
+                }
+                let title = spec["title"].as_str().unwrap_or("Sort").to_string();
+                let added = {
+                    let mut store = self.ensure_store(&tab);
+                    store.add(&path, Some(&title), false, self.limits().max_file)
+                };
+                let entry = match added {
+                    Ok(entry) => entry,
+                    Err(e) => return err(e),
+                };
+                self.js(&tab, &format!("codey.add({})", entry.to_js()));
+                self.pending_sorts.borrow_mut().insert(id, PendingSort { conn: conn.clone(), entry: entry.id });
+                let weak = Rc::downgrade(self);
+                let input = conn.input_stream();
+                glib::spawn_future_local(async move {
+                    let _ = input.read_future(vec![0u8; 1], glib::Priority::DEFAULT).await;
+                    if let Some(app) = weak.upgrade() {
+                        app.pending_sorts.borrow_mut().remove(&id);
+                    }
+                });
+                if !self.docked(&tab) {
+                    self.open_popup(&tab, true);
+                }
+                if !self.is_selected(&tab) {
+                    tab.page.set_needs_attention(true);
+                }
+                None
+            }
             "ask" => {
                 let question = req["question"].as_str().unwrap_or_default();
                 let options: Vec<(String, Option<String>)> = req["options"]
@@ -899,6 +946,47 @@ impl App {
                 let excess = errors.len().saturating_sub(50);
                 errors.drain(..excess);
             }
+            "sort" => {
+                let s = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
+                let (x, y) = (msg["x"].as_f64().unwrap_or(0.0), msg["y"].as_f64().unwrap_or(0.0));
+                match msg["kind"].as_str().unwrap_or_default() {
+                    "answer" => {
+                        let id = msg["sort"].as_u64().unwrap_or_default();
+                        let mut result = msg["result"].clone();
+                        let done = result["done"].as_bool().unwrap_or(true);
+                        let state = result.as_object_mut().and_then(|o| o.remove("state")).unwrap_or_default();
+                        let pending = self.pending_sorts.borrow_mut().remove(&id);
+                        let entry = pending.as_ref().map(|p| p.entry).or(msg["entry"].as_u64());
+                        if let Some(entry) = entry {
+                            self.save_sort_state(tab, entry, state, done);
+                        }
+                        match pending {
+                            Some(p) => {
+                                reply_later(p.conn, json!({ "ok": true, "result": result }));
+                                self.popup_answered(tab);
+                            }
+                            None => {
+                                let n = tab.store.borrow().as_ref().and_then(|s| s.entries.iter().find(|e| Some(e.id) == entry).map(|e| e.n)).unwrap_or_default();
+                                let summary = result["summary"].as_str().unwrap_or_default();
+                                tab.notes.borrow_mut().push(format!("[codey] {} carried on with the sort #{n} on the stage, saved earlier: {summary}", user_name()));
+                                self.deliver_notes(tab);
+                            }
+                        }
+                    }
+                    "ref" => {
+                        let web = self.ensure_web(tab);
+                        self.show_ref(tab, &web, x, y, &s("text"));
+                    }
+                    "open" => {
+                        let path = PathBuf::from(s("path"));
+                        let path = if path.is_absolute() { path } else { PathBuf::from(tab.record.borrow().cwd.clone()).join(path) };
+                        if let Err(e) = self.files_open(tab, &path, msg["line"].as_u64(), None, None, None) {
+                            eprintln!("codey: {e}");
+                        }
+                    }
+                    _ => {}
+                }
+            }
             "answer" => {
                 let id = msg["ask"].as_u64().unwrap_or_default();
                 let index = msg["index"].as_u64().unwrap_or_default() as usize;
@@ -921,6 +1009,33 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Writes a sort's state into its stage entry, so reopening it shows the
+    /// user's placement (locked once done, editable when saved for later).
+    fn save_sort_state(&self, tab: &Rc<Tab>, entry: u64, state: Value, done: bool) {
+        let bumped = {
+            let mut store = tab.store.borrow_mut();
+            let Some(store) = store.as_mut() else { return };
+            let Some(e) = store.entries.iter().find(|e| e.id == entry).cloned() else { return };
+            let Ok(html) = std::fs::read_to_string(&e.file) else { return };
+            let prefix = "const SPEC = ";
+            let Some(start) = html.find(prefix).map(|i| i + prefix.len()) else { return };
+            let Some(len) = html[start..].find(";\n") else { return };
+            let Ok(mut spec) = serde_json::from_str::<Value>(&html[start..start + len].replace("<\\/", "</")) else { return };
+            spec["state"] = state;
+            let html = format!("{}{}{}", &html[..start], spec.to_string().replace("</", "<\\/"), &html[start + len..]);
+            for path in std::iter::once(e.file.as_str()).chain(e.source.as_deref()) {
+                let _ = std::fs::write(path, &html);
+            }
+            if done {
+                store.set_decided(entry, "sorted");
+            }
+            store.bump(entry)
+        };
+        if let Some(e) = bumped {
+            tab_js(tab, &format!("codey.update({})", e.to_js()));
         }
     }
 

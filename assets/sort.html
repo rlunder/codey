@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Sort</title>
+<style>
+:root { --bg: #1e2128; --chrome: #16181d; --card: #262a33; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45; --accent: #e8875f; --good: #b5bd68; --bad: #e06c75; --mod: #81a2be; color-scheme: dark; }
+@media (prefers-color-scheme: light) { :root { --bg: #f6f6f7; --chrome: #e8e8eb; --card: #fff; --fg: #1b1e26; --dim: #5e6470; --line: #d4d6dc; --accent: #c4552f; --good: #3d7a14; --bad: #b4232f; --mod: #2a64a8; color-scheme: light; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, Cantarell, sans-serif; }
+.top { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+.top h1 { font-size: 14px; margin: 0; flex: 1 1 220px; min-width: 0; }
+.top .acts { display: flex; gap: 6px; margin-left: auto; }
+.top .status { color: var(--dim); font-size: 12px; }
+.btn { font: 12px system-ui, sans-serif; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn:disabled { opacity: .5; cursor: default; }
+.intro { padding: 8px 14px 0; color: var(--dim); }
+.wrap { padding: 12px 14px 40px; }
+.hint { color: var(--dim); font-size: 11.5px; margin-top: 12px; }
+.ref { font: 600 11px ui-monospace, monospace; color: var(--mod); white-space: nowrap; cursor: pointer; }
+.ref:hover, .where:hover { text-decoration: underline; }
+.where { font: 11.5px ui-monospace, monospace; color: var(--mod); cursor: pointer; }
+.why { color: var(--dim); font-size: 11.5px; margin-top: 1px; }
+.detail { font-size: 12px; margin-top: 1px; }
+.note { font-size: 11.5px; margin-top: 3px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: pre-wrap; }
+.noteedit { width: 100%; margin-top: 4px; font: 12px system-ui, sans-serif; background: var(--bg); color: var(--fg); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; resize: vertical; }
+.bags { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; align-items: start; }
+.bag { border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 3%, var(--bg)); min-height: 90px; }
+.bag.over { border-color: var(--accent); border-style: dashed; background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.bag h2 { display: flex; gap: 6px; align-items: center; margin: 0; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.bag h2 .k { font: 600 10.5px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--dim); }
+.bag h2 .n { margin-left: auto; color: var(--dim); font-weight: 400; }
+.items { padding: 6px; display: flex; flex-direction: column; gap: 5px; min-height: 40px; }
+.item { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: grab; user-select: none; }
+.item.sel { border-color: var(--mod); background: color-mix(in srgb, var(--mod) 14%, var(--card)); }
+.item.focus { outline: 2px solid color-mix(in srgb, var(--mod) 60%, transparent); outline-offset: 1px; }
+.item.moved { border-left: 3px solid var(--accent); }
+.item.dragging, .rrow.dragging { opacity: .35; }
+.ghost { position: fixed; z-index: 10; pointer-events: none; transform: rotate(-1.5deg); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.ghost .count { position: absolute; right: -8px; top: -8px; background: var(--mod); color: #fff; border-radius: 99px; font-size: 10.5px; font-weight: 700; padding: 0 6px; }
+body.dragging-now, body.dragging-now * { cursor: grabbing !important; user-select: none; }
+.bag, .items, .bag h2, .rrow, .cut, td { user-select: none; }
+.item .t { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.addbag { margin-top: 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); padding: 8px; text-align: center; cursor: pointer; }
+.addbag:hover { border-color: var(--dim); color: var(--fg); }
+.rank { max-width: 720px; }
+.rrow { display: flex; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 5px; cursor: grab; user-select: none; }
+.rrow.focus { outline: 2px solid color-mix(in srgb, var(--mod) 60%, transparent); outline-offset: 1px; }
+.rrow.dragging { opacity: .35; }
+.rrow .pos { font: 700 13px ui-monospace, monospace; color: var(--dim); width: 24px; text-align: right; }
+.rrow .grip { color: var(--dim); }
+.rrow .body { flex: 1; min-width: 0; }
+.delta { font: 600 11px ui-monospace, monospace; white-space: nowrap; } .up { color: var(--good); } .down { color: var(--bad); }
+.cut { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 11.5px; margin: 8px 0; cursor: grab; user-select: none; }
+.cut::before, .cut::after { content: ""; flex: 1; border-top: 1px dashed var(--accent); }
+.cut.dragging { opacity: .35; }
+.dropline { height: 0; border-top: 2px solid var(--accent); margin: -3px 0 3px; }
+table { border-collapse: collapse; width: 100%; }
+th { font-size: 11.5px; color: var(--dim); font-weight: 600; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
+th.c { text-align: center; width: 1%; white-space: nowrap; padding: 6px 10px; } td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.c { text-align: center; cursor: pointer; }
+.radio { display: inline-block; width: 16px; height: 16px; border-radius: 99px; border: 1.5px solid var(--dim); vertical-align: middle; }
+.radio.on { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
+.radio.sugg { border-color: var(--accent); }
+tr.focus td { background: color-mix(in srgb, var(--mod) 10%, transparent); }
+.sent { position: fixed; inset: auto 14px 12px auto; background: var(--accent); color: #fff; padding: 6px 12px; border-radius: 6px; font-weight: 600; }
+.locked .item, .locked .rrow, .locked td.c, .locked .cut { cursor: default; }
+</style></head>
+<body>
+<div class="top"><h1 id="title"></h1><span class="status" id="status"></span><span class="acts">
+<button class="btn" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+<button class="btn" id="save" title="Send what you have so far; Claude can continue it later">Save for later</button>
+<button class="btn primary" id="done">Done</button></span></div>
+<div class="intro" id="intro" hidden></div>
+<div class="wrap" id="wrap"></div>
+<script>
+const SPEC = /*SPEC*/{};
+(() => {
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const send = m => window.parent.postMessage({ codeySort: SPEC.id, ...m }, '*');
+  const layout = ['bags', 'rank', 'table'].includes(SPEC.layout) ? SPEC.layout : 'bags';
+  const items = (SPEC.items || []).map((it, i) => ({ ...it, id: String(it.id ?? i + 1) }));
+  const byId = new Map(items.map(it => [it.id, it]));
+  let bags = (SPEC.bags || []).map((b, i) => ({ ...b, id: String(b.id ?? `bag${i + 1}`) }));
+  if (layout === 'bags' && !bags.length) bags = [{ id: 'unsorted', label: 'Not sorted' }];
+  const firstBag = bags[0]?.id;
+  const suggested = new Map(items.map(it => [it.id, String(it.bag ?? (layout === 'table' ? '' : firstBag))]));
+  let place = new Map(suggested);
+  let order = items.map(it => it.id);
+  const original = new Map(order.map((id, i) => [id, i]));
+  let limit = Number.isInteger(SPEC.limit?.after) ? Math.max(0, Math.min(items.length, SPEC.limit.after)) : null;
+  let notes = new Map();
+  const saved = SPEC.state;
+  if (saved) {
+    if (saved.bags) bags = saved.bags;
+    if (saved.place) place = new Map(Object.entries(saved.place).filter(([id]) => byId.has(id)));
+    for (const it of items) if (!place.has(it.id)) place.set(it.id, suggested.get(it.id));
+    if (saved.order) order = [...saved.order.filter(id => byId.has(id)), ...order.filter(id => !saved.order.includes(id))];
+    if (saved.limit !== undefined) limit = saved.limit;
+    if (saved.notes) notes = new Map(Object.entries(saved.notes));
+  }
+  let sel = new Set(), focus = items[0]?.id || null, editing = null, locked = !!saved?.done, scrollFocus = false;
+  const history = [];
+  const snapshot = () => ({ place: new Map(place), order: [...order], limit, notes: new Map(notes), bags: bags.map(b => ({ ...b })) });
+  const remember = () => { history.push(snapshot()); if (history.length > 200) history.shift(); };
+  const undo = () => { const s = history.pop(); if (!s) return; ({ place, order, limit, notes, bags } = s); render(); };
+
+  $('title').textContent = SPEC.title || 'Sort';
+  if (SPEC.intro) { $('intro').hidden = false; $('intro').textContent = SPEC.intro; }
+
+  const moved = () => layout === 'rank'
+    ? items.filter(it => order.indexOf(it.id) !== original.get(it.id)).map(it => it.id)
+    : items.filter(it => place.get(it.id) !== suggested.get(it.id)).map(it => it.id);
+
+  function status() {
+    const m = moved().length;
+    $('status').textContent = `${items.length} item${items.length === 1 ? '' : 's'} · pre-sorted by Claude${m ? ` · ${m} changed by you` : ''}${notes.size ? ` · ${notes.size} note${notes.size === 1 ? '' : 's'}` : ''}`;
+    $('undo').disabled = !history.length || locked;
+    $('save').disabled = $('done').disabled = locked;
+  }
+
+  function refs(it, box) {
+    for (const r of it.refs || []) {
+      const s = el('span', 'ref', r);
+      s.addEventListener('click', e => { e.stopPropagation(); send({ kind: 'ref', text: r, x: e.clientX, y: e.clientY }); });
+      box.append(s);
+    }
+  }
+
+  function where(it) {
+    if (!it.path) return null;
+    const w = el('div', 'where', it.line ? `${it.path}:${it.line}` : it.path);
+    w.addEventListener('click', e => { e.stopPropagation(); send({ kind: 'open', path: it.path, line: it.line || null }); });
+    return w;
+  }
+
+  function body(it, box) {
+    const t = el('div', 't');
+    refs(it, t);
+    t.append(el('span', '', it.title || it.id));
+    const w = where(it);
+    if (w) box.append(w);
+    box.append(t);
+    if (it.detail) box.append(el('div', 'detail', it.detail));
+    if (it.why) box.append(el('div', 'why', `Claude: ${it.why}`));
+    if (editing === it.id) {
+      const ta = el('textarea', 'noteedit');
+      ta.value = notes.get(it.id) || '';
+      ta.placeholder = 'A note for Claude about this item (Enter saves, Esc cancels)';
+      ta.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { editing = null; render(); }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          remember();
+          const v = ta.value.trim();
+          v ? notes.set(it.id, v) : notes.delete(it.id);
+          editing = null;
+          render();
+        }
+      });
+      ta.addEventListener('click', e => e.stopPropagation());
+      box.append(ta);
+      setTimeout(() => ta.focus(), 0);
+    } else if (notes.has(it.id)) box.append(el('div', 'note', `✎ ${notes.get(it.id)}`));
+  }
+
+  function select(id, e) {
+    if (locked) return;
+    if (e?.ctrlKey || e?.metaKey) sel.has(id) ? sel.delete(id) : sel.add(id);
+    else if (e?.shiftKey && focus && layout === 'bags' && place.get(focus) === place.get(id)) {
+      const list = items.filter(it => place.get(it.id) === place.get(id)).map(it => it.id);
+      const [a, b] = [list.indexOf(focus), list.indexOf(id)].sort((x, y) => x - y);
+      for (const x of list.slice(a, b + 1)) sel.add(x);
+    } else sel = new Set([id]);
+    focus = id;
+    render();
+  }
+
+  function moveTo(ids, bag) {
+    if (locked || !ids.length) return;
+    remember();
+    for (const id of ids) place.set(id, bag);
+    render();
+  }
+
+  let dragIds = [], drag = null;
+  function draggable(node, id) {
+    node.addEventListener('pointerdown', e => {
+      if (locked || e.button !== 0 || e.target.closest('.ref,.where,textarea,input')) return;
+      drag = { id, node, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId };
+    });
+  }
+  function dropTarget(x, y) {
+    const under = document.elementFromPoint(x, y);
+    if (layout === 'bags') return { bag: under?.closest('.bag') };
+    const row = under?.closest('.rrow,.cut');
+    return { row };
+  }
+  function clearMarks() { document.querySelectorAll('.over').forEach(n => n.classList.remove('over')); document.querySelectorAll('.dropline').forEach(n => n.remove()); }
+  document.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.started) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
+      drag.started = true;
+      dragIds = layout === 'bags' && sel.has(drag.id) ? [...sel] : [drag.id];
+      drag.node.classList.add('dragging');
+      const g = drag.node.cloneNode(true);
+      g.className = `${drag.node.className.replace('dragging', '')} ghost`;
+      g.style.width = `${Math.min(drag.node.offsetWidth, 320)}px`;
+      if (dragIds.length > 1) g.append(el('span', 'count', String(dragIds.length)));
+      document.body.append(g);
+      drag.ghost = g;
+      document.body.classList.add('dragging-now');
+    }
+    drag.ghost.style.left = `${e.clientX + 8}px`;
+    drag.ghost.style.top = `${e.clientY + 8}px`;
+    clearMarks();
+    const t = dropTarget(e.clientX, e.clientY);
+    if (t.bag) t.bag.classList.add('over');
+    if (t.row && t.row !== drag.node) {
+      const r = t.row.getBoundingClientRect();
+      const after = e.clientY > r.top + r.height / 2;
+      const line = el('div', 'dropline');
+      after ? t.row.after(line) : t.row.before(line);
+      drag.rowTarget = Number(t.row.dataset.index) + (after ? 1 : 0);
+    } else drag.rowTarget = null;
+    if (e.clientY < 60) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 30) window.scrollBy(0, 12);
+  });
+  document.addEventListener('pointerup', e => {
+    const d = drag;
+    drag = null;
+    if (!d?.started) return;
+    d.ghost?.remove();
+    d.node.classList.remove('dragging');
+    document.body.classList.remove('dragging-now');
+    const t = dropTarget(e.clientX, e.clientY);
+    clearMarks();
+    if (layout === 'bags' && t.bag) moveTo(dragIds, t.bag.dataset.bag);
+    else if (layout === 'rank' && d.rowTarget !== null && d.rowTarget !== undefined) moveRow(d.id, d.rowTarget);
+    else render();
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+  });
+  let suppressClick = false;
+
+  function renderBags(wrap) {
+    const grid = el('div', 'bags');
+    bags.forEach((b, i) => {
+      const bag = el('div', 'bag');
+      const h = el('h2');
+      if (i < 9) h.append(el('span', 'k', String(i + 1)));
+      h.append(el('span', '', b.label || b.id), el('span', 'n', String(items.filter(it => place.get(it.id) === b.id).length)));
+      if (b.detail) h.title = b.detail;
+      const list = el('div', 'items');
+      for (const it of items.filter(it => place.get(it.id) === b.id)) {
+        const card = el('div', 'item');
+        if (sel.has(it.id)) card.classList.add('sel');
+        if (focus === it.id) card.classList.add('focus');
+        if (place.get(it.id) !== suggested.get(it.id)) { card.classList.add('moved'); card.title = `Claude suggested: ${bags.find(x => x.id === suggested.get(it.id))?.label || '—'}`; }
+        body(it, card);
+        card.addEventListener('click', e => { if (!suppressClick) select(it.id, e); });
+        card.addEventListener('dblclick', () => { editing = it.id; render(); });
+        draggable(card, it.id);
+        list.append(card);
+      }
+      bag.dataset.bag = b.id;
+      bag.append(h, list);
+      grid.append(bag);
+    });
+    wrap.append(grid);
+    if (SPEC.add_bags !== false && !locked) {
+      const add = el('div', 'addbag', '+ Add a bag');
+      add.addEventListener('click', () => {
+        const input = el('input', 'noteedit');
+        input.placeholder = 'Name of the new bag (Enter adds, Esc cancels)';
+        add.replaceChildren(input);
+        input.focus();
+        input.addEventListener('click', e => e.stopPropagation());
+        input.addEventListener('keydown', e => {
+          e.stopPropagation();
+          if (e.key === 'Escape') render();
+          if (e.key !== 'Enter' || !input.value.trim()) return;
+          remember();
+          bags.push({ id: `yours${bags.length + 1}`, label: input.value.trim(), added: true });
+          render();
+        });
+      }, { once: true });
+      wrap.append(add);
+    }
+    wrap.append(el('div', 'hint', 'Drag to move · Shift/Ctrl-click selects several · 1–9 sends the selection to a bag · arrows move between items · N or double-click adds a note · click a reference for its card · your moves have an orange edge'));
+  }
+
+  function renderRank(wrap) {
+    const box = el('div', 'rank');
+    const rows = [...order];
+    if (limit !== null) rows.splice(limit, 0, '__limit__');
+    let pos = 0;
+    const dropAt = (node, index) => { node.dataset.index = String(index); };
+    rows.forEach((id, index) => {
+      if (id === '__limit__') {
+        const cut = el('div', 'cut', SPEC.limit?.label || 'limit');
+        draggable(cut, '__limit__');
+        dropAt(cut, index);
+        box.append(cut);
+        return;
+      }
+      const it = byId.get(id);
+      pos++;
+      const row = el('div', 'rrow');
+      if (focus === id) row.classList.add('focus');
+      row.append(el('span', 'pos', String(pos)), el('span', 'grip', '⋮⋮'));
+      const b = el('div', 'body');
+      body(it, b);
+      row.append(b);
+      const d = original.get(id) - order.indexOf(id);
+      if (d) row.append(el('span', `delta ${d > 0 ? 'up' : 'down'}`, `${d > 0 ? '↑' : '↓'} ${Math.abs(d)}`));
+      row.addEventListener('click', e => { if (!suppressClick) select(id, e); });
+      row.addEventListener('dblclick', () => { editing = id; render(); });
+      draggable(row, id);
+      dropAt(row, index);
+      box.append(row);
+    });
+    wrap.append(box);
+    wrap.append(el('div', 'hint', `Drag or Alt+↑/↓ to reorder · arrows show moves from Claude's order${limit !== null ? ' · drag the dashed line too' : ''} · N or double-click adds a note`));
+  }
+
+  function moveRow(id, target) {
+    if (locked || !id) return;
+    remember();
+    const rows = [...order];
+    if (limit !== null) rows.splice(limit, 0, '__limit__');
+    const from = rows.indexOf(id);
+    rows.splice(from, 1);
+    rows.splice(target > from ? target - 1 : target, 0, id);
+    if (id === '__limit__') limit = rows.indexOf('__limit__');
+    order = rows.filter(r => r !== '__limit__');
+    render();
+  }
+
+  function renderTable(wrap) {
+    const table = el('table');
+    const head = el('tr');
+    head.append(el('th', '', SPEC.item_label || 'Item'));
+    bags.forEach((b, i) => { const th = el('th', 'c', `${i < 9 ? `${i + 1} ` : ''}${b.label || b.id}`); if (b.detail) th.title = b.detail; head.append(th); });
+    table.append(head);
+    for (const it of items) {
+      const tr = el('tr');
+      if (focus === it.id) tr.classList.add('focus');
+      const td = el('td');
+      body(it, td);
+      tr.append(td);
+      tr.addEventListener('click', () => { focus = it.id; render(); });
+      tr.addEventListener('dblclick', () => { editing = it.id; render(); });
+      for (const b of bags) {
+        const c = el('td', 'c');
+        const r = el('span', 'radio');
+        if (place.get(it.id) === b.id) r.classList.add('on');
+        else if (suggested.get(it.id) === b.id) { r.classList.add('sugg'); r.title = "Claude's pick"; }
+        c.append(r);
+        c.addEventListener('click', e => { e.stopPropagation(); focus = it.id; moveTo([it.id], b.id); });
+        tr.append(c);
+      }
+      table.append(tr);
+    }
+    wrap.append(table);
+    wrap.append(el('div', 'hint', `Click a cell or press 1–${Math.min(9, bags.length)} on the selected row · ↑/↓ moves between rows · N or double-click adds a note · an outlined circle is Claude's pick you changed`));
+  }
+
+  function render() {
+    const wrap = $('wrap');
+    wrap.replaceChildren();
+    document.body.classList.toggle('locked', locked);
+    ({ bags: renderBags, rank: renderRank, table: renderTable })[layout](wrap);
+    status();
+    const f = wrap.querySelector('.focus');
+    if (f && scrollFocus) {
+      const r = f.getBoundingClientRect(), top = 50;
+      if (r.top < top) window.scrollBy(0, r.top - top);
+      else if (r.bottom > innerHeight) window.scrollBy(0, r.bottom - innerHeight + 8);
+    }
+    scrollFocus = false;
+  }
+
+  document.addEventListener('keydown', e => {
+    if (locked || editing) return;
+    scrollFocus = true;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+    if (!focus) return;
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9 && layout !== 'rank' && bags[n - 1]) {
+      e.preventDefault();
+      moveTo(layout === 'bags' && sel.size ? [...sel] : [focus], bags[n - 1].id);
+      return;
+    }
+    if (e.key.toLowerCase() === 'n') { e.preventDefault(); editing = focus; render(); return; }
+    const vertical = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (layout === 'rank' && vertical && e.altKey) {
+      e.preventDefault();
+      const rows = [...order];
+      if (limit !== null) rows.splice(limit, 0, '__limit__');
+      const from = rows.indexOf(focus);
+      moveRow(focus, vertical > 0 ? Math.min(rows.length, from + 2) : Math.max(0, from - 1));
+      return;
+    }
+    if (vertical) {
+      e.preventDefault();
+      const list = layout === 'rank' ? order : layout === 'table' ? items.map(it => it.id) : items.filter(it => place.get(it.id) === place.get(focus)).map(it => it.id);
+      const next = list[list.indexOf(focus) + vertical];
+      if (next) { focus = next; if (layout === 'bags' && !e.shiftKey) sel = new Set([next]); else if (e.shiftKey) sel.add(next); render(); }
+      return;
+    }
+    const sideways = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (sideways && layout === 'bags') {
+      e.preventDefault();
+      let b = bags.findIndex(x => x.id === place.get(focus));
+      for (let k = b + sideways; k >= 0 && k < bags.length; k += sideways) {
+        const first = items.find(it => place.get(it.id) === bags[k].id);
+        if (first) { focus = first.id; sel = new Set([first.id]); render(); return; }
+      }
+    }
+  });
+
+  function result(done) {
+    const title = id => { const it = byId.get(id); return `${(it.refs || [])[0] ? `${it.refs[0]} ` : ''}${it.title || id}`; };
+    const label = id => bags.find(b => b.id === id)?.label || id;
+    const out = { done, layout, notes: Object.fromEntries(notes), changed: moved() };
+    const lines = [`${done ? 'Sorted' : 'Saved for later (not finished)'}: "${SPEC.title || 'Sort'}".`];
+    if (layout === 'rank') {
+      out.order = [...order];
+      if (limit !== null) out.limit = limit;
+      order.forEach((id, i) => {
+        if (limit !== null && i === limit) lines.push(`--- ${SPEC.limit?.label || 'limit'} ---`);
+        lines.push(`${i + 1}. [${id}] ${title(id)}${notes.has(id) ? `  (note: ${notes.get(id)})` : ''}`);
+      });
+    } else {
+      out.bags = bags.map(b => ({ id: b.id, label: b.label || b.id, ...(b.added ? { added: true } : {}), items: items.filter(it => place.get(it.id) === b.id).map(it => it.id) }));
+      if (layout === 'table') out.unanswered = items.filter(it => !bags.some(b => b.id === place.get(it.id))).map(it => it.id);
+      for (const b of out.bags) {
+        lines.push(`${b.label}${b.added ? ' (a bag the user added)' : ''}: ${b.items.length ? '' : 'none'}`);
+        for (const id of b.items) lines.push(`  - [${id}] ${title(id)}${place.get(id) !== suggested.get(id) ? `  (moved from ${label(suggested.get(id)) || 'nothing'})` : ''}${notes.has(id) ? `  (note: ${notes.get(id)})` : ''}`);
+      }
+      if (out.unanswered?.length) lines.push(`No choice: ${out.unanswered.map(id => `[${id}]`).join(', ')}`);
+    }
+    out.summary = lines.join('\n');
+    out.state = { done, place: Object.fromEntries(place), order: [...order], limit, notes: Object.fromEntries(notes), bags };
+    return out;
+  }
+
+  function finish(done) {
+    if (locked) return;
+    locked = true;
+    editing = null;
+    sel.clear();
+    send({ kind: 'answer', result: result(done) });
+    render();
+    document.body.append(el('div', 'sent', done ? 'Sent to Claude' : 'Saved and sent to Claude'));
+  }
+  $('undo').addEventListener('click', undo);
+  $('done').addEventListener('click', () => finish(true));
+  $('save').addEventListener('click', () => finish(false));
+  window.addEventListener('message', e => { if (e.data?.codeySortLocked === SPEC.id) { locked = true; render(); } });
+  render();
+  if (saved) document.body.append(el('div', 'sent', saved.done ? 'Sent to Claude' : 'Saved: carry on, then press Done'));
+})();
+</script>
+</body></html>

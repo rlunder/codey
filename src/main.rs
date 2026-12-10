@@ -122,6 +122,7 @@ struct App {
     recorder: RefCell<Option<record::Recorder>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
+    pending_sorts: RefCell<HashMap<u64, pane::PendingSort>>,
     ask_seq: Cell<u64>,
     tab_seq: Cell<u64>,
     toast_uri: String,
@@ -1033,6 +1034,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         recorder: RefCell::new(None),
         web_session: RefCell::new(None),
         pending_asks: RefCell::new(HashMap::new()),
+        pending_sorts: RefCell::new(HashMap::new()),
         ask_seq: Cell::new(0),
         tab_seq: Cell::new(0),
         toast_uri: float::install_toast_page(),
@@ -1761,7 +1763,7 @@ fn main() -> glib::ExitCode {
             }
             return glib::ExitCode::SUCCESS;
         }
-        Some("show" | "watch" | "open" | "ask" | "debug" | "restart" | "close") => {
+        Some("show" | "watch" | "open" | "ask" | "sort" | "debug" | "restart" | "close") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");

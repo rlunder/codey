@@ -88,7 +88,7 @@ pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Optio
 }
 
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)\n  codey demo <scene.json>   (plays a scripted session in a new tab; see the README)".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey sort <spec.json>   (items to sort on the stage; prints the result; see the README)\n  codey debug …   (`codey debug --help`)\n  codey demo <scene.json>   (plays a scripted session in a new tab; see the README)".into()
 }
 
 fn nearest_claude() -> Option<i32> {
@@ -190,6 +190,13 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             }
             let reply = request(ask_request(question, &options, &[]))?;
             Ok(reply["label"].as_str().unwrap_or_default().to_string())
+        }
+        "sort" => {
+            let file = args.get(1).ok_or_else(usage)?;
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let spec: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+            let reply = request(json!({ "cmd": "sort", "spec": spec }))?;
+            Ok(reply["result"]["summary"].as_str().unwrap_or_default().to_string())
         }
         "restart" => {
             let note = args.get(1).cloned().unwrap_or_default();

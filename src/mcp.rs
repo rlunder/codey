@@ -23,6 +23,7 @@ fn instructions() -> String {
         - Put every visual result on the stage as soon as you make it: renders, screenshots, plots, charts, generated images or video, HTML previews, diagrams, reports. Use `show` (it snapshots the file into the stage's history, so iterations stay comparable), or `watch` for a file a loop keeps overwriting. {name} decides whether the stage is docked open; when it is closed, `show` appears as a toast by default: a small card in the top-right that fades after a few seconds. Toast intermediate results while you work so {name} can watch you work and follow along; give each a short `caption` saying what changed. Use `present: popup` only when you want {name} to actually look; `ask` opens the stage as a pop-up by itself and keeps it until answered. Use `present: quiet` for things that only belong in the history\n\
         - Don't describe an image or page in words when {name} can look at it on the stage. Show it, then say briefly what changed or what to look at.\n\
         - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself.\n\
+- When an answer is many items that each need {name}'s decision (cleaning up issues, triaging review comments or warnings, ordering a backlog), use `sort` instead of listing them: pre-sort every item with a short reason, wait for the result, then carry it out. A sort {name} saved and finishes later arrives as a `[codey]` note.\n\
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
         - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
         - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
@@ -104,6 +105,57 @@ fn tools() -> Value {
                 },
                 "required": ["question", "options"]
             }
+        },
+        {
+            "name": "sort",
+            "description": "Let the user sort many items on the codey stage and wait for the result. Use it when an answer has many items that each need a decision (cleaning up issues, triaging review comments or warnings, ordering a backlog): pre-sort every item into the bag you suggest, with a short `why`, so the user only moves the ones you got wrong. Layouts: `bags` (columns the user drags items between, can add bags), `rank` (one ordered list; `limit` draws a line such as sprint capacity), `table` (one choice per row among the bags as columns; best for many items with few choices). Returns where each item ended up, what the user changed and their notes; `done: false` means they saved it unfinished (re-send with your placement updated to continue later). Then carry the decisions out.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "What is being sorted, e.g. \"Clean up the DUT backlog\"" },
+                    "intro": { "type": "string", "description": "Optional line under the title: what the bags mean or what happens after" },
+                    "layout": { "type": "string", "enum": ["bags", "rank", "table"] },
+                    "bags": {
+                        "type": "array",
+                        "description": "The destinations (bags) or choices (table columns), in order; keys 1–9 pick them. Not used by rank.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" },
+                                "label": { "type": "string" },
+                                "detail": { "type": "string", "description": "Optional tooltip" }
+                            },
+                            "required": ["id", "label"]
+                        }
+                    },
+                    "items": {
+                        "type": "array",
+                        "description": "The items, in your suggested order for rank",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string", "description": "Your id, returned in the result (e.g. the issue key)" },
+                                "title": { "type": "string" },
+                                "detail": { "type": "string", "description": "Optional second line" },
+                                "why": { "type": "string", "description": "Short reason for your suggestion" },
+                                "bag": { "type": "string", "description": "The bag id you suggest (bags, table)" },
+                                "refs": { "type": "array", "items": { "type": "string" }, "description": "References like DUT-123 or owner/repo#45, clickable for their card" },
+                                "path": { "type": "string", "description": "Optional file (absolute or relative to the session folder), clickable to open in the files panel" },
+                                "line": { "type": "integer" }
+                            },
+                            "required": ["id", "title"]
+                        }
+                    },
+                    "limit": {
+                        "type": "object",
+                        "description": "rank only: a line after `after` items, labelled e.g. \"sprint capacity\"",
+                        "properties": { "after": { "type": "integer" }, "label": { "type": "string" } }
+                    },
+                    "item_label": { "type": "string", "description": "table only: the first column's heading" },
+                    "add_bags": { "type": "boolean", "description": "bags only: whether the user may add bags (default true)" }
+                },
+                "required": ["title", "layout", "items"]
+            }
         }
     ])
 }
@@ -160,6 +212,22 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
                 "The user picked: {}",
                 reply?["label"].as_str().unwrap_or_default()
             ))
+        }
+        "sort" => {
+            let stream = ipc::connect()?;
+            if let Ok(clone) = stream.try_clone() {
+                in_flight.lock().map_err(|e| e.to_string())?.insert(key.to_string(), clone);
+            }
+            let reply = ipc::request_on(stream, json!({ "cmd": "sort", "spec": args }));
+            if let Ok(mut map) = in_flight.lock() {
+                map.remove(key);
+            }
+            let mut result = reply?["result"].clone();
+            let summary = result["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(o) = result.as_object_mut() {
+                o.remove("summary");
+            }
+            Ok(format!("{summary}\n\nAs JSON: {result}"))
         }
         _ => Err(format!("unknown tool {name}")),
     }
