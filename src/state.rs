@@ -101,6 +101,10 @@ pub struct Config {
     pub stage_keep_per_tab: usize,
     pub stage_orphan_days: u64,
     pub stage_max_file_gb: f64,
+    /// Open gaps in the terminal for stage entries and code cards. Off: code
+    /// links on a line of their own are drawn as short links, like the ones
+    /// inside a sentence, and nothing is shifted.
+    pub inline_gaps: bool,
 }
 
 impl Default for Config {
@@ -115,6 +119,7 @@ impl Default for Config {
             stage_keep_per_tab: 10,
             stage_orphan_days: 14,
             stage_max_file_gb: 1.0,
+            inline_gaps: true,
         }
     }
 }

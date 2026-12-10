@@ -218,6 +218,9 @@ mod imp {
         pub blank: Cell<(i64, i64)>,
         /// How far everything is drawn down, into the empty rows at the bottom.
         pub down: Cell<f32>,
+        /// No gaps: markers that would open one are drawn as links (code)
+        /// or left as text (stage entries).
+        pub flat: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -421,6 +424,16 @@ impl GapView {
         self.imp().cwd.replace(Some(cwd));
         self.imp().open_code.replace(Some(open_code));
         self.rescan();
+    }
+
+    /// Whether markers open gaps. On the alternate screen (Claude Code's
+    /// full-screen mode) the terminal has no scrollback, so text a gap shifts
+    /// above the top of the view can't be scrolled back to; without gaps
+    /// nothing is shifted.
+    pub fn set_gaps(&self, on: bool) {
+        if self.imp().flat.replace(!on) == on {
+            self.rescan();
+        }
     }
 
     fn cwd(&self) -> String {
@@ -668,6 +681,7 @@ impl GapView {
         let Some(term) = self.imp().term.borrow().clone() else { return };
         let rows = visible_rows(&term);
         let found = find_markers(&rows);
+        let found = if self.imp().flat.get() { without_gaps(found) } else { found };
         let blank = blank_run(&rows, found.iter().map(|m| m.row).max());
         if self.imp().blank.replace(blank) != blank {
             self.queue_allocate();
@@ -940,6 +954,17 @@ fn downward(total: f32, room: f32) -> f32 {
     total.min(room).max(0.0)
 }
 
+/// The markers of a view that opens no gaps: code links all become inline
+/// links, and stage entries, which have no inline form, are dropped (their
+/// marker text stays as it is).
+fn without_gaps(markers: Vec<Marker>) -> Vec<Marker> {
+    markers
+        .into_iter()
+        .filter(|m| matches!(m.target, Target::Code(_)))
+        .map(|m| Marker { alone: false, ..m })
+        .collect()
+}
+
 /// The short text an inline code link shows: the file name and its lines.
 fn link_label(code: &CodeRef) -> String {
     let name = std::path::Path::new(&code.path).file_name().map_or(code.path.clone(), |n| n.to_string_lossy().into_owned());
@@ -986,6 +1011,14 @@ mod tests {
 
     fn rows(r: &[&str]) -> Vec<String> {
         r.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn without_gaps_keeps_code_as_links() {
+        let m = without_gaps(find_markers(&rows(&["text", "⟦codey:#12⟧", "⟦codey:src/a.rs:3-5⟧", "see ⟦codey:src/b.rs:9⟧ here"])));
+        assert_eq!(m.len(), 2);
+        assert!(m.iter().all(|m| !m.alone && matches!(m.target, Target::Code(_))));
+        assert_eq!(m[0].row, 2);
     }
 
     #[test]
