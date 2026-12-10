@@ -61,7 +61,8 @@ body.dragging-now, body.dragging-now * { cursor: grabbing !important; user-selec
 @keyframes landed { 0%, 25% { background: color-mix(in srgb, var(--accent) 35%, var(--card)); box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
 table { border-collapse: collapse; width: 100%; }
 th { font-size: 11.5px; color: var(--dim); font-weight: 600; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
-th.c { text-align: center; width: 1%; white-space: nowrap; padding: 6px 10px; } td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th.c { text-align: center; width: 1%; padding: 6px 8px; line-height: 1.25; }
+.tablebox { overflow-x: auto; } td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 td.c { text-align: center; cursor: pointer; }
 .radio { display: inline-block; width: 16px; height: 16px; border-radius: 99px; border: 1.5px solid var(--dim); vertical-align: middle; }
 .radio.on { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
@@ -287,25 +288,7 @@ const SPEC = /*SPEC*/{};
       grid.append(bag);
     });
     wrap.append(grid);
-    if (SPEC.add_bags !== false && !locked) {
-      const add = el('div', 'addbag', '+ Add a bag');
-      add.addEventListener('click', () => {
-        const input = el('input', 'noteedit');
-        input.placeholder = 'Name of the new bag (Enter adds, Esc cancels)';
-        add.replaceChildren(input);
-        input.focus();
-        input.addEventListener('click', e => e.stopPropagation());
-        input.addEventListener('keydown', e => {
-          e.stopPropagation();
-          if (e.key === 'Escape') render();
-          if (e.key !== 'Enter' || !input.value.trim()) return;
-          remember();
-          bags.push({ id: `yours${bags.length + 1}`, label: input.value.trim(), added: true });
-          render();
-        });
-      }, { once: true });
-      wrap.append(add);
-    }
+    addBag(wrap, '+ Add a bag', 'Name of the new bag (Enter adds, Esc cancels)');
     wrap.append(el('div', 'hint', 'Drag to move · Shift/Ctrl-click selects several · 1–9 sends the selection to a bag · arrows move between items · N or double-click adds a note · click a reference for its card · your moves have an orange edge'));
   }
 
@@ -360,6 +343,28 @@ const SPEC = /*SPEC*/{};
     render();
   }
 
+  function addBag(wrap, text, hint) {
+    if (SPEC.add_bags !== false && !locked) {
+      const add = el('div', 'addbag', text);
+      add.addEventListener('click', () => {
+        const input = el('input', 'noteedit');
+        input.placeholder = hint;
+        add.replaceChildren(input);
+        input.focus();
+        input.addEventListener('click', e => e.stopPropagation());
+        input.addEventListener('keydown', e => {
+          e.stopPropagation();
+          if (e.key === 'Escape') render();
+          if (e.key !== 'Enter' || !input.value.trim()) return;
+          remember();
+          bags.push({ id: `yours${bags.length + 1}`, label: input.value.trim(), added: true });
+          render();
+        });
+      }, { once: true });
+      wrap.append(add);
+    }
+  }
+
   function renderTable(wrap) {
     const table = el('table');
     const head = el('tr');
@@ -385,7 +390,10 @@ const SPEC = /*SPEC*/{};
       }
       table.append(tr);
     }
-    wrap.append(table);
+    const box = el('div', 'tablebox');
+    box.append(table);
+    wrap.append(box);
+    addBag(wrap, '+ Add a choice', 'Name of the new column, e.g. Discuss (Enter adds, Esc cancels)');
     wrap.append(el('div', 'hint', `Click a cell or press 1–${Math.min(9, bags.length)} on the selected row · ↑/↓ moves between rows · N or double-click adds a note · an outlined circle is Claude's pick you changed`));
   }
 
@@ -483,7 +491,7 @@ const SPEC = /*SPEC*/{};
       out.bags = bags.map(b => ({ id: b.id, label: b.label || b.id, ...(b.added ? { added: true } : {}), items: items.filter(it => place.get(it.id) === b.id).map(it => it.id) }));
       if (layout === 'table') out.unanswered = items.filter(it => !bags.some(b => b.id === place.get(it.id))).map(it => it.id);
       for (const b of out.bags) {
-        lines.push(`${b.label}${b.added ? ' (a bag the user added)' : ''}: ${b.items.length ? '' : 'none'}`);
+        lines.push(`${b.label}${b.added ? (layout === 'table' ? ' (a choice the user added)' : ' (a bag the user added)') : ''}: ${b.items.length ? '' : 'none'}`);
         for (const id of b.items) lines.push(`  - [${id}] ${title(id)}${place.get(id) !== suggested.get(id) ? `  (moved from ${label(suggested.get(id)) || 'nothing'})` : ''}${notes.has(id) ? `  (note: ${notes.get(id)})` : ''}`);
       }
       if (out.unanswered?.length) lines.push(`No choice: ${out.unanswered.map(id => `[${id}]`).join(', ')}`);

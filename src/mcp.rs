@@ -152,7 +152,7 @@ fn tools() -> Value {
                         "properties": { "after": { "type": "integer" }, "label": { "type": "string" } }
                     },
                     "item_label": { "type": "string", "description": "table only: the first column's heading" },
-                    "add_bags": { "type": "boolean", "description": "bags only: whether the user may add bags (default true)" }
+                    "add_bags": { "type": "boolean", "description": "bags and table: whether the user may add bags or choice columns (default true)" }
                 },
                 "required": ["title", "layout", "items"]
             }
