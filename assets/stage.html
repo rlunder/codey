@@ -49,6 +49,11 @@ button { font: inherit; }
 .opt.has-img { padding: 6px; width: 140px; }
 .opt img { width: 100%; border-radius: 4px; display: block; }
 .opt:hover { border-color: var(--accent); }
+.optgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-auto-rows: minmax(160px, 1fr); gap: 14px; padding: 14px; overflow: auto; width: 100%; height: 100%; box-sizing: border-box; }
+.optgrid figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.optgrid img { flex: 1 1 0; width: 100%; min-height: 0; object-fit: contain; display: block; }
+.optgrid figcaption { flex: none; }
+.optgrid figcaption { text-align: center; font-weight: 600; }
 .opt.picked { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
 .queue { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--queue); color: var(--warn); font-size: 13px; border-top: 1px solid var(--line); }
 .queue[hidden] { display: none; }
@@ -270,11 +275,31 @@ button { font: inherit; }
     refresh();
   }
 
+  function showOptions(a) {
+    mode = 'view'; marking = false;
+    ttl.textContent = `Question: ${a.question}`;
+    stage.innerHTML = '';
+    const g = document.createElement('div'); g.className = 'optgrid';
+    for (const o of a.options) {
+      const f = document.createElement('figure');
+      if (o.url) { const im = document.createElement('img'); im.src = o.url; f.appendChild(im); }
+      const c = document.createElement('figcaption'); c.textContent = o.label; f.appendChild(c);
+      g.appendChild(f);
+    }
+    stage.appendChild(g);
+    noteBtn.disabled = true; cmpBtn.disabled = true;
+  }
+
+  function restoreView() {
+    if (current !== null && byId(current)) show(current);
+    else stage.innerHTML = '<div class="empty">Nothing shown yet.</div>';
+  }
+
   function showAsk(a) {
     ask = a;
     const aboutIds = (a.about && a.about.length)
       ? entries.filter(e => a.about.includes(e.n)).map(e => e.id)
-      : (current !== null ? [current] : []);
+      : (current !== null && !a.options.some(o => o.url) ? [current] : []);
     const panel = $('askpanel');
     panel.innerHTML = '';
     const h = document.createElement('h2'); h.textContent = a.question;
@@ -292,12 +317,18 @@ button { font: inherit; }
         s.textContent = `You picked: ${o.label}`;
         entries.forEach(e => { if (aboutIds.includes(e.id)) e.decided = o.label; });
         renderStrip();
-        if (current !== null && byId(current)) { const keep = current; show(keep); }
+        restoreView();
         setTimeout(() => { if (!ask) panel.hidden = true; }, 1200);
       });
       grid.appendChild(b);
     });
     panel.append(h, s, grid);
+    if (a.options.some(o => o.url)) {
+      showOptions(a);
+      const back = document.createElement('button'); back.className = 'tb'; back.textContent = 'Show the options large'; back.style.justifySelf = 'start';
+      back.addEventListener('click', () => { if (ask?.id === a.id) showOptions(a); });
+      s.after(back);
+    }
     panel.hidden = false;
   }
 
@@ -349,6 +380,7 @@ button { font: inherit; }
       if (ask?.id !== id) return;
       ask = null;
       $('askpanel').hidden = true;
+      restoreView();
     },
   };
   window.addEventListener('message', e => {

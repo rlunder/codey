@@ -56,7 +56,7 @@ async fn send(conn: gio::SocketConnection, reply: Value) {
     let _ = conn.close_future(glib::Priority::DEFAULT).await;
 }
 
-fn reply_later(conn: gio::SocketConnection, reply: Value) {
+pub(crate) fn reply_later(conn: gio::SocketConnection, reply: Value) {
     glib::spawn_future_local(send(conn, reply));
 }
 
@@ -193,6 +193,13 @@ impl App {
     fn handle_request(self: &Rc<Self>, req: &Value, conn: &gio::SocketConnection) -> Option<Value> {
         let err = |e: String| Some(json!({ "ok": false, "error": e }));
         match req["cmd"].as_str().unwrap_or_default() {
+            "mcp-instructions" => {
+                if self.plugins_loaded.get() {
+                    return Some(self.plugin_instructions());
+                }
+                self.instructions_waiting.borrow_mut().push(conn.clone());
+                return None;
+            }
             "doctor" => {
                 let weak = Rc::downgrade(self);
                 let conn = conn.clone();

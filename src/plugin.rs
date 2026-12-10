@@ -52,12 +52,20 @@ pub struct Runner {
 /// A plug-in as found and checked, before its patterns are compiled.
 pub struct Found {
     pub runner: Runner,
-    pub state: Result<Vec<String>, String>,
+    pub state: Result<Probe, String>,
+}
+
+/// What a plug-in's `patterns` answer gives: its reference patterns and an
+/// optional line for the instructions of Claude sessions in codey.
+pub struct Probe {
+    pub patterns: Vec<String>,
+    pub instructions: Option<String>,
 }
 
 pub struct Plugin {
     pub runner: Runner,
     pub patterns: Vec<String>,
+    pub instructions: Option<String>,
     regexes: Vec<onig::Regex>,
     pub off: Option<String>,
 }
@@ -169,7 +177,7 @@ impl Runner {
     }
 }
 
-fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Vec<String>, String> {
+fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Probe, String> {
     for argv in requires {
         let Some(program) = argv.first() else { continue };
         let mut cmd = Command::new(program);
@@ -181,10 +189,13 @@ fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Vec<String>, Strin
         }
     }
     let answer = runner.call(&json!({"request": "patterns"}))?;
-    Ok(answer["patterns"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
-        .unwrap_or_default())
+    Ok(Probe {
+        patterns: answer["patterns"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
+            .unwrap_or_default(),
+        instructions: answer["instructions"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from),
+    })
 }
 
 /// Unpacks the built-ins, then finds and checks every plug-in. Blocking.
@@ -217,9 +228,9 @@ pub fn find_all() -> Vec<Found> {
 
 impl Plugin {
     pub fn compile(found: Found) -> Plugin {
-        let (patterns, off) = match found.state {
-            Ok(p) => (p, None),
-            Err(e) => (vec![], Some(e)),
+        let (patterns, instructions, off) = match found.state {
+            Ok(p) => (p.patterns, p.instructions, None),
+            Err(e) => (vec![], None, Some(e)),
         };
         let mut regexes = Vec::new();
         let mut good = Vec::new();
@@ -232,7 +243,7 @@ impl Plugin {
                 Err(e) => eprintln!("codey: plug-in {}: bad pattern {p}: {e}", found.runner.name),
             }
         }
-        Plugin { runner: found.runner, patterns: good, regexes, off }
+        Plugin { runner: found.runner, patterns: good, instructions, regexes, off }
     }
 
     /// Whether `text` as a whole is one of this plug-in's references.
@@ -314,7 +325,7 @@ mod tests {
     fn claims_whole_text() {
         let p = Plugin::compile(Found {
             runner: Runner { name: "t".into(), description: String::new(), dir: PathBuf::new(), run: vec![], timeout: Duration::from_secs(1) },
-            state: Ok(vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()]),
+            state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None }),
         });
         assert!(p.claims("DUT-12"));
         assert!(p.claims("#45"));

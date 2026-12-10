@@ -16,22 +16,41 @@ fn user_name() -> String {
         .unwrap_or_else(|| "the user".into())
 }
 
-fn instructions() -> String {
+/// Lines the plug-ins add to the instructions, from the running codey; it
+/// answers once its plug-ins are loaded, so this waits a few seconds at most.
+fn plugin_lines() -> Vec<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let Ok(mut stream) = crate::ipc::connect() else { return Vec::new() };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(8)));
+    if stream.write_all(b"{\"cmd\":\"mcp-instructions\"}\n").is_err() {
+        return Vec::new();
+    }
+    let mut reply = String::new();
+    let _ = BufReader::new(stream).read_line(&mut reply);
+    serde_json::from_str::<Value>(&reply)
+        .ok()
+        .and_then(|v| v["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()))
+        .unwrap_or_default()
+}
+
+fn instructions(plugin_lines: &[String]) -> String {
     let name = user_name();
-    format!(
+    let mut text = format!(
         "You are running inside codey, a terminal made for Claude Code sessions. {name} sees a pane called the stage next to this terminal, and it is the main way to show {name} your work.\n\
-        - Put every visual result on the stage as soon as you make it: renders, screenshots, plots, charts, generated images or video, HTML previews, diagrams, reports. Use `show` (it snapshots the file into the stage's history, so iterations stay comparable), or `watch` for a file a loop keeps overwriting. {name} decides whether the stage is docked open; when it is closed, `show` appears as a toast by default: a small card in the top-right that fades after a few seconds. Toast intermediate results while you work so {name} can watch you work and follow along; give each a short `caption` saying what changed. Use `present: popup` only when you want {name} to actually look; `ask` opens the stage as a pop-up by itself and keeps it until answered. Use `present: quiet` for things that only belong in the history\n\
+        - Put every visual result on the stage as soon as you make it (renders, screenshots, plots, generated images or video, HTML previews, diagrams, reports) with `show`, or `watch` for a file a loop keeps overwriting. Show intermediate results as you go, each with a short `caption` saying what changed, so {name} can follow along; see the tool for how each `present` mode appears.\n\
         - Don't describe an image or page in words when {name} can look at it on the stage. Show it, then say briefly what changed or what to look at.\n\
-        - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself.\n\
-- When an answer is many items that each need {name}'s decision (cleaning up issues, triaging review comments or warnings, ordering a backlog), use `sort` instead of listing them: pre-sort every item with a short reason, wait for the result, then carry it out. A sort {name} saved and finishes later arrives as a `[codey]` note.\n\
+        - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself. Pass the entries it decides in `about` so they are marked decided.\n\
+        - When an answer is many items that each need {name}'s decision (cleaning up issues, triaging review comments or warnings, ordering a backlog), use `sort` instead of listing them: pre-sort every item with a short reason, wait for the result, then carry it out. A sort {name} saved and finishes later arrives as a `[codey]` note.\n\
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
-        - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
-        - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
-        - To put a stage entry inline in your reply, write `⟦codey:#N⟧` on a line of its own in your message text (not in a tool call), where N is the number `show` returned (`present: quiet` is fine when the entry is only meant inline). codey draws the entry right under that line in the terminal, so {name} sees it where you talk about it: images as they are, videos playing muted on a loop, pages and documents as their preview. Clicking it opens the entry on the stage. The entry is the stage's snapshot, so overwriting the file later doesn't change what is shown.\n\
-        - When you talk about code in a reply, link it in your message text with `⟦codey:path:LINE-END \"comment\"⟧` (path relative to the session's folder or absolute; `:LINE`, `-END` and the comment are optional; keep the comment to one short sentence). On a line of its own the marker shows a highlighted snippet of those lines under it, with the comment as a speech bubble; inside a sentence it shows as a short link (file:lines). Either way, clicking it opens the files panel on the lines with the bubble. Use it where you explain where something happens, a bug, or a change you made, instead of bare `file:line` text. Inside a sentence, leave out the comment.\n\
-        - To open code yourself without waiting for a click, use `open_file` with the path, `line`, optional `end_line` and `comment`: it opens codey's files panel on that file, scrolled to and marking the lines.\n\
-        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool, and `codey open <file>[:line[-end]] [--note N]` as `open_file`."
-    )
+        - Pages you make for the stage (mockups, reports, comparison sheets) must work in both light and dark: define colours with `prefers-color-scheme` and set an explicit background in both, never a fixed white page.\n\
+        - To put a stage entry inline in your reply, write `⟦codey:#N⟧` on a line of its own in your message text (not in a tool call), N being the number `show` returned (`present: quiet` is fine for entries only meant inline). codey draws the entry under that line, as it was when shown; clicking it opens the stage.\n\
+        - When you talk about code in a reply, link it with `⟦codey:path:LINE-END \"comment\"⟧` in your message text (path relative to the session's folder or absolute; line, end and comment optional; the comment one short sentence). On a line of its own it shows the lines as a snippet with the comment beside them; inside a sentence it is a short link, so leave the comment out there. Clicking either opens the files panel on those lines. Use it instead of bare `file:line` text. `open_file` opens the files panel on code yourself, without waiting for a click."
+    );
+    for line in plugin_lines {
+        text.push_str("\n- ");
+        text.push_str(line);
+    }
+    text
 }
 
 fn tools() -> Value {
@@ -88,7 +107,7 @@ fn tools() -> Value {
                     "about": {
                         "type": "array",
                         "items": { "type": "integer" },
-                        "description": "Stage entry numbers (#N) this question decides; they are marked decided with the answer and fold away. Default: the entry on the stage when you ask."
+                        "description": "Stage entry numbers (#N) this question decides; they are stamped decided with the answer. Default: the entry on the stage when you ask, or none when the options have images (those are shown large while the question is open)."
                     },
                     "options": {
                         "type": "array",
@@ -112,7 +131,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string", "description": "What is being sorted, e.g. \"Clean up the DUT backlog\"" },
+                    "title": { "type": "string", "description": "What is being sorted, e.g. \"Clean up the PROJ backlog\"" },
                     "intro": { "type": "string", "description": "Optional line under the title: what the bags mean or what happens after" },
                     "layout": { "type": "string", "enum": ["bags", "rank", "table"] },
                     "bags": {
@@ -139,7 +158,7 @@ fn tools() -> Value {
                                 "detail": { "type": "string", "description": "Optional second line" },
                                 "why": { "type": "string", "description": "Short reason for your suggestion" },
                                 "bag": { "type": "string", "description": "The bag id you suggest (bags, table)" },
-                                "refs": { "type": "array", "items": { "type": "string" }, "description": "References like DUT-123 or owner/repo#45, clickable for their card" },
+                                "refs": { "type": "array", "items": { "type": "string" }, "description": "References like PROJ-123 or owner/repo#45, clickable for their card" },
                                 "path": { "type": "string", "description": "Optional file (absolute or relative to the session folder), clickable to open in the files panel" },
                                 "line": { "type": "integer" }
                             },
@@ -272,7 +291,7 @@ pub fn serve() {
                     json!({
                         "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                         "capabilities": { "tools": {} },
-                        "instructions": instructions(),
+                        "instructions": instructions(&plugin_lines()),
                         "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
                     }),
                 ),

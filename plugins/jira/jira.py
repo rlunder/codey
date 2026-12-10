@@ -132,7 +132,8 @@ def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
     if kind == "patterns":
-        out = {"patterns": [key_pattern(project_keys())]}
+        out = {"patterns": [key_pattern(project_keys())],
+               "instructions": "Jira issue keys you mention, like `PROJ-123` in any project the user's Jira has, are clickable in codey: a click shows a summary card. Write the bare key rather than a Jira URL."}
     elif kind == "lookup":
         out = lookup(req["ref"])
     elif kind == "related":

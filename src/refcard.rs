@@ -45,6 +45,11 @@ impl App {
                 }
             }
             *app.plugins.borrow_mut() = Rc::new(plugins);
+            app.plugins_loaded.set(true);
+            let waiting: Vec<gio::SocketConnection> = app.instructions_waiting.borrow_mut().drain(..).collect();
+            for conn in waiting {
+                crate::pane::reply_later(conn, app.plugin_instructions());
+            }
             app.ref_terms.borrow_mut().retain(|w| w.upgrade().is_some());
             let terms: Vec<vte::Terminal> = app.ref_terms.borrow().iter().filter_map(|w| w.upgrade()).collect();
             for term in terms {
@@ -52,6 +57,12 @@ impl App {
             }
             app.refresh_badges();
         });
+    }
+
+    /// The `mcp-instructions` answer: lines from the plug-ins that are on.
+    pub(crate) fn plugin_instructions(&self) -> serde_json::Value {
+        let lines: Vec<String> = self.plugins.borrow().iter().filter(|p| p.off.is_none()).filter_map(|p| p.instructions.clone()).collect();
+        serde_json::json!({ "ok": true, "lines": lines })
     }
 
     pub(crate) fn plugin_findings(&self) -> Vec<crate::doctor::Finding> {

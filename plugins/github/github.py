@@ -324,7 +324,7 @@ def main():
             r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/[0-9]+",
             r"\bPR ?#?[0-9]{1,6}\b",
             r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b",
-        ]}
+        ], "instructions": "GitHub pull requests and issues you mention as `#45` (in the session's repository), `owner/repo#45` or `PR 45` are clickable in codey: a click shows a summary card. Write them in one of those forms rather than pasting URLs."}
     elif kind == "lookup":
         out = lookup(req["ref"], req.get("context", {}))
     elif kind == "related":
