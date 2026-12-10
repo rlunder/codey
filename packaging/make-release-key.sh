@@ -13,6 +13,7 @@ if [ -e "$key" ]; then
 fi
 mkdir -p "$dir"
 chmod 700 "$dir"
+[ -s assets/release-key.pub ] || rm -f assets/release-key.pub
 minisign -G -W -s "$key" -p assets/release-key.pub
 chmod 600 "$key"
 gh secret set MINISIGN_SECRET_KEY < "$key"
