@@ -93,7 +93,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Co
 
     let claude = adw::PreferencesGroup::builder()
         .title("Claude Code")
-        .description("Flags for claude in new tabs. Restored tabs reuse the flags their session started with.")
+        .description("New tabs start in this folder with these flags; New session in folder… picks another folder. Restored tabs reuse the flags their session started with.")
         .build();
     let flags = adw::EntryRow::builder().title("Flags").text(config.borrow().claude_args.join(" ")).show_apply_button(true).build();
     let known: Rc<RefCell<Option<Vec<String>>>> = Rc::new(RefCell::new(None));
@@ -128,6 +128,34 @@ pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Co
         });
     }
     claude.add(&flags);
+    let folder = adw::ActionRow::builder().title("Folder for new tabs").build();
+    let show = |row: &adw::ActionRow, dir: &str| {
+        let home = crate::state::home_dir();
+        row.set_subtitle(&match dir.strip_prefix(&home) { Some(rest) => format!("~{rest}"), None if dir.is_empty() => "~".into(), None => dir.into() });
+    };
+    show(&folder, &config.borrow().new_tab_folder);
+    let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
+    {
+        let (config, save, folder) = (config.clone(), save.clone(), folder.clone());
+        choose.connect_clicked(move |button| {
+            let dialog = gtk::FileDialog::builder()
+                .title("Folder for new tabs")
+                .modal(true)
+                .initial_folder(&gtk::gio::File::for_path(config.borrow().new_tab_dir()))
+                .build();
+            let (config, save, folder) = (config.clone(), save.clone(), folder.clone());
+            let window = button.root().and_downcast::<gtk::Window>();
+            dialog.select_folder(window.as_ref(), None::<&gtk::gio::Cancellable>, move |res| {
+                let Some(path) = res.ok().and_then(|d| d.path()) else { return };
+                let dir = path.to_string_lossy().into_owned();
+                show(&folder, &dir);
+                config.borrow_mut().new_tab_folder = dir;
+                save();
+            });
+        });
+    }
+    folder.add_suffix(&choose);
+    claude.add(&folder);
     page.add(&claude);
 
     let stage = adw::PreferencesGroup::builder().title("Stage history").description("How much of the stage's history codey keeps on disk.").build();

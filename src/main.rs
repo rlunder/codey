@@ -1086,7 +1086,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         let win = app.wins()[0].clone();
         app.open_tab_in(
             &win,
-            TabRecord::new(state::home_dir(), app.config.borrow().claude_args.clone()),
+            TabRecord::new(app.config.borrow().new_tab_dir(), app.config.borrow().claude_args.clone()),
             true,
         );
     }
@@ -1286,7 +1286,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
 
     add_action(app, &window, "new-tab", |app| {
-        let record = TabRecord::new(app.current_cwd(), app.config.borrow().claude_args.clone());
+        let record = TabRecord::new(app.config.borrow().new_tab_dir(), app.config.borrow().claude_args.clone());
         app.open_tab(record, true);
     });
     add_action(app, &window, "new-tab-in", |app| {
@@ -1705,7 +1705,7 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
             None => app.present(),
         },
         Some("--new") => {
-            let dir = args.get(1).cloned().or(cwd).unwrap_or_else(state::home_dir);
+            let dir = args.get(1).cloned().or(cwd).unwrap_or_else(|| app.config.borrow().new_tab_dir());
             app.new_session(dir);
         }
         _ => app.present(),

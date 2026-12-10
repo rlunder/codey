@@ -94,6 +94,7 @@ pub struct SavedWindow {
 pub struct Config {
     pub font: String,
     pub claude_args: Vec<String>,
+    pub new_tab_folder: String,
     pub scrollback_lines: i64,
     pub stage_max_gb: f64,
     pub stage_keep_per_tab: usize,
@@ -106,6 +107,7 @@ impl Default for Config {
         Config {
             font: "Monospace 11".into(),
             claude_args: vec!["--enable-auto-mode".into()],
+            new_tab_folder: String::new(),
             scrollback_lines: 100_000,
             stage_max_gb: 5.0,
             stage_keep_per_tab: 10,
@@ -223,4 +225,12 @@ pub fn system_stopping() -> bool {
 
 pub fn home_dir() -> String {
     home().to_string_lossy().into_owned()
+}
+
+impl Config {
+    /// Where new tabs start: the configured folder, or home when unset or gone.
+    pub fn new_tab_dir(&self) -> String {
+        let dir = self.new_tab_folder.trim();
+        if !dir.is_empty() && std::path::Path::new(dir).is_dir() { dir.to_string() } else { home_dir() }
+    }
 }

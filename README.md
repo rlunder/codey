@@ -78,7 +78,7 @@ Your Claude Code sessions are Claude Code's own (in `~/.claude`); codey never de
 
 Start **codey** from the app grid, or run `codey` in a terminal. The first tab starts a Claude Code session in your home folder.
 
-- **New session:** Ctrl+Shift+T opens a new tab in the current tab's folder; Ctrl+Shift+O asks for a folder. The arrow on the New session button opens the **sessions menu** (Ctrl+Shift+F): your open tabs, recent sessions and a search field. Click a recent session to resume it in a new tab.
+- **New session:** Ctrl+Shift+T opens a new tab in the folder for new tabs (home unless set in Settings); Ctrl+Shift+O asks for a folder. The arrow on the New session button opens the **sessions menu** (Ctrl+Shift+F): your open tabs, recent sessions and a search field. Click a recent session to resume it in a new tab.
 - **Close a tab:** `/exit` in Claude, or Ctrl+Shift+W. Closing the *window* keeps the tabs for next time.
 - **If Claude ends unexpectedly**, the tab stays with a note; Ctrl+Shift+R restarts the session.
 - **Panels:** the slim strip on the right edge of each tab has three buttons: the **stage** (Ctrl+Shift+P), the **files** (Ctrl+Shift+E for all files, Ctrl+Shift+D for changes) and a **terminal** (Ctrl+`). A panel slides in over the terminal and away again when you click back into it; its pin docks it beside the terminal instead.
@@ -93,7 +93,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 
 | Key | Action |
 |---|---|
-| Ctrl+Shift+T | New session in the current tab's folder |
+| Ctrl+Shift+T | New session in the folder for new tabs |
 | Ctrl+Shift+O | New session in a folder you pick (also in the sessions menu) |
 | Ctrl+Shift+W | Close tab |
 | Ctrl+Shift+R | Restart an ended session |
@@ -129,6 +129,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 ```
 
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
+- `new_tab_folder` is where new tabs start (empty means home, as does a folder that no longer exists). `codey --new` without a folder uses the folder it was run from.
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
 
 codey keeps its tabs in `~/.local/state/codey/tabs.json`. Each time the number of tabs drops, the previous state is saved in `~/.local/state/codey/history/<unix-time>.json` (the last 30); copy one over `tabs.json` while codey is closed to get those tabs back.
