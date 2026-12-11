@@ -1718,17 +1718,42 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
             None => app.present(),
         },
         Some("--new") => {
-            let dir = args.get(1).cloned().or(cwd).unwrap_or_else(|| app.config.borrow().new_tab_dir());
+            let dir = match args.get(1) {
+                Some(dir) => session_dir(dir, cwd.as_deref())?,
+                None => cwd.unwrap_or_else(|| app.config.borrow().new_tab_dir()),
+            };
             app.new_session(dir);
         }
+        Some(dir) if !dir.starts_with('-') => app.new_session(session_dir(dir, cwd.as_deref())?),
         _ => app.present(),
     }
     Ok(())
 }
 
+/// A folder given on the command line, relative to the folder the command was
+/// run from. `..` is taken off lexically, as the shell's `cd ..` does.
+fn session_dir(arg: &str, cwd: Option<&str>) -> Result<String, String> {
+    let base = cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+    let mut path = PathBuf::new();
+    for part in base.join(arg).components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            other => path.push(other),
+        }
+    }
+    if path.is_dir() {
+        Ok(path.to_string_lossy().into_owned())
+    } else {
+        Err(format!("{arg}: no such folder"))
+    }
+}
+
 fn usage() {
     println!(
-        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n  codey --version        print the version\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file on the stage\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
+        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey <dir>            new session in dir (codey . for the current folder)\n  codey --new [dir]      the same; without dir, the current folder\n  codey --list-json      print open tabs and recent sessions as JSON\n  codey --version        print the version\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file on the stage\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
     );
 }
 
@@ -1858,4 +1883,23 @@ fn exe_path() -> PathBuf {
     std::env::current_exe()
         .map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)")))
         .unwrap_or_else(|_| PathBuf::from("codey"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_dir;
+
+    #[test]
+    fn session_dir_resolves_relative_folders() {
+        let base = std::env::temp_dir().join(format!("codey-dir-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        let b = base.join("a/b").to_string_lossy().into_owned();
+        let a = base.join("a").to_string_lossy().into_owned();
+        assert_eq!(session_dir(".", Some(&b)).unwrap(), b);
+        assert_eq!(session_dir("..", Some(&b)).unwrap(), a);
+        assert_eq!(session_dir("./b/", Some(&a)).unwrap(), b);
+        assert_eq!(session_dir(&b, Some("/")).unwrap(), b);
+        assert!(session_dir("missing", Some(&a)).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

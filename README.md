@@ -92,7 +92,7 @@ Your Claude Code sessions are Claude Code's own (in `~/.claude`); codey never de
 
 Start **codey** from the app grid, or run `codey` in a terminal. The first tab starts a Claude Code session in your home folder.
 
-- **New session:** Ctrl+Shift+T opens a new tab in the folder for new tabs (home unless set in Settings); Ctrl+Shift+O asks for a folder. The arrow on the New session button opens the **sessions menu** (Ctrl+Shift+F): your open tabs, recent sessions and a search field. Click a recent session to resume it in a new tab.
+- **New session:** Ctrl+Shift+T opens a new tab in the folder for new tabs (home unless set in Settings); Ctrl+Shift+O asks for a folder. From a shell, `codey .` opens a new session in the folder you're in (`codey <dir>` in any folder, relative or not; `codey --new` is the same). The arrow on the New session button opens the **sessions menu** (Ctrl+Shift+F): your open tabs, recent sessions and a search field. Click a recent session to resume it in a new tab.
 - **Close a tab:** `/exit` in Claude, or Ctrl+Shift+W. Closing the *window* keeps the tabs for next time.
 - **If Claude ends unexpectedly**, the tab stays with a note; Ctrl+Shift+R restarts the session.
 - **Panels:** the slim strip on the right edge of each tab has three buttons: the **stage** (Ctrl+Shift+P), the **files** (Ctrl+Shift+E for all files, Ctrl+Shift+D for changes) and a **terminal** (Ctrl+`). A panel slides in over the terminal and away again when you click back into it; its pin docks it beside the terminal instead.
@@ -144,7 +144,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 ```
 
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
-- `new_tab_folder` is where new tabs start (empty means home, as does a folder that no longer exists). `codey --new` without a folder uses the folder it was run from.
+- `new_tab_folder` is where new tabs start (empty means home, as does a folder that no longer exists). `codey .` and `codey --new` without a folder use the folder they were run from.
 - `check_updates` turns the daily check for a new release on or off (see [Updating](#updating)).
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
 - `inline_gaps: false` turns off the gaps codey opens in the terminal for inline stage entries and code cards: a code link on a line of its own is drawn as a short link, like one inside a sentence, and a stage entry's marker stays as text. Use it with Claude Code's full-screen mode (`"tui": "fullscreen"`): there the terminal has no scrollback, so the text a gap shifts above the top of the window can't be scrolled back to.
