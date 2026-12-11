@@ -49,7 +49,7 @@ jobs:
           umask 077
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$RUNNER_TEMP/codey.key"
           cd dist
-          for f in *.tar.gz *.deb *.rpm SHA256SUMS; do
+          for f in *.tar.gz *.deb *.rpm codey-install.sh SHA256SUMS; do
             minisign -S -s "$RUNNER_TEMP/codey.key" -m "$f" -t "codey ${GITHUB_REF_NAME} $f"
           done
           rm -f "$RUNNER_TEMP/codey.key"

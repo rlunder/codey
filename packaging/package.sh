@@ -80,6 +80,10 @@ SPEC
 rpmbuild --quiet -bb --define "_topdir $top" --define "_build_id_links none" "$top/SPECS/codey.spec"
 cp "$top"/RPMS/x86_64/*.rpm dist/
 
+key=$(sed -n 2p assets/release-key.pub)
+[ -n "$key" ] || { echo "assets/release-key.pub has no key" >&2; exit 1; }
+sed "s|@RELEASE_KEY@|$key|" packaging/codey-install.sh > dist/codey-install.sh
+
 rm -rf "dist/$name" "$deb" "$top"
 (cd dist && sha256sum -- * > SHA256SUMS)
 ls -l dist

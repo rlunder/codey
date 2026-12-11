@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs codey from this release folder for the current user, without root.
-# `./install.sh --uninstall` removes it again.
+# `./install.sh --uninstall` removes it again, as does the copy it keeps in
+# ~/.local/share/codey/install.sh.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${XDG_BIN_HOME:-$HOME/.local/bin}
@@ -10,7 +11,7 @@ icons=$data/icons/hicolor
 marker=$data/codey/release-install
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$bin/codey" "$bin/codey.old" "$apps/codey.desktop" "$marker" \
+    rm -f "$bin/codey" "$bin/codey.old" "$apps/codey.desktop" "$marker" "$data/codey/install.sh" \
         "$icons/scalable/apps/io.github.codey.svg" "$icons/symbolic/apps/io.github.codey-symbolic.svg"
     echo "codey removed from $bin (your tabs and settings in ~/.local/state/codey and ~/.config/codey are kept)"
     exit 0
@@ -27,6 +28,7 @@ sed "s|^Exec=codey|Exec=$bin/codey|" "$here/share/applications/codey.desktop" > 
 cp "$here/share/icons/hicolor/scalable/apps/io.github.codey.svg" "$icons/scalable/apps/"
 cp "$here/share/icons/hicolor/symbolic/apps/io.github.codey-symbolic.svg" "$icons/symbolic/apps/"
 printf '%s\n' "$bin/codey" > "$marker"
+[ "$here/install.sh" -ef "$data/codey/install.sh" ] || cp "$here/install.sh" "$data/codey/install.sh"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$icons" 2>/dev/null || true
 

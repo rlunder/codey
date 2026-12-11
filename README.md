@@ -28,7 +28,15 @@ codey is an independent project, not made by or affiliated with Anthropic. It ru
 
 ### Download
 
-Get codey from the [latest release](https://github.com/rlunder/codey/releases/latest). Pick one:
+The quickest way, for your user only (no root), and codey can update itself:
+
+```sh
+curl -fsSL https://github.com/rlunder/codey/releases/latest/download/codey-install.sh | sh
+```
+
+The script downloads the latest release's tarball, checks it against its checksum (and its signature, if [`minisign`](https://jedisct1.github.io/minisign/) is installed), stops with the command to run if libraries are missing, and then installs it like the tarball below.
+
+Or get codey from the [latest release](https://github.com/rlunder/codey/releases/latest) yourself. Pick one:
 
 - **The tarball, for your user only (no root), and codey can update itself:**
 
@@ -37,7 +45,7 @@ Get codey from the [latest release](https://github.com/rlunder/codey/releases/la
   ./codey-*-x86_64-linux/install.sh
   ```
 
-  This puts `codey` in `~/.local/bin` and adds it to your app grid. `install.sh --uninstall` removes it again.
+  This puts `codey` in `~/.local/bin` and adds it to your app grid. `~/.local/share/codey/install.sh --uninstall` removes it again (a copy kept for that).
 - **Debian and Ubuntu:** `sudo apt install ./codey_*_amd64.deb`
 - **Fedora:** `sudo dnf install ./codey-*.x86_64.rpm`
 
@@ -80,7 +88,7 @@ codey checks GitHub for a new release once a day (turn it off under **Settings â
 
 ### Uninstalling
 
-Remove the program the way you installed it (`install.sh --uninstall`, your package manager, or `cargo uninstall codey` plus the launcher and icons you copied). Then, to remove what codey keeps:
+Remove the program the way you installed it (`~/.local/share/codey/install.sh --uninstall` for the install script and the tarball, your package manager, or `cargo uninstall codey` plus the launcher and icons you copied). Then, to remove what codey keeps:
 
 ```sh
 rm -r ~/.local/state/codey ~/.cache/codey ~/.config/codey   # tabs, stage history, search index, settings
@@ -347,7 +355,7 @@ A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder t
 
 `cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, open a reference's card with `codey debug ref DUT-1751`, pretend a release exists with `codey debug update 9.9.9` (to see the update menu and dialog), send real mouse clicks through the broadway page with headless Chrome's DevTools protocol (`Input.dispatchMouseEvent`), and screenshot `http://127.0.0.1:8087/` with headless Chrome.
 
-**Making a release.** Once, run `packaging/make-release-key.sh` (needs `minisign` and `gh`): it makes the signing key, puts the public half in `assets/release-key.pub` (commit it; codey installs only releases signed with it) and the secret half in the repository's `MINISIGN_SECRET_KEY` secret. For each release: set the version in `Cargo.toml`, commit, and push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds on Debian 13 (so the binary runs there and on anything newer), packs the tarball, `.deb` and `.rpm` with `packaging/package.sh`, signs them, records build provenance and opens a **draft** release; check its notes and publish it, and codeys out there see it within a day. Running the workflow by hand only builds, and keeps the files as an artifact. `CODEY_TEST_RELEASE=<folder> cargo test -- --ignored` installs a tarball signed with the test key in `src/update.rs` into a scratch folder, to test the updater end to end.
+**Making a release.** Once, run `packaging/make-release-key.sh` (needs `minisign` and `gh`): it makes the signing key, puts the public half in `assets/release-key.pub` (commit it; codey installs only releases signed with it) and the secret half in the repository's `MINISIGN_SECRET_KEY` secret. For each release: set the version in `Cargo.toml`, commit, and push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The Release workflow builds on Debian 13 (so the binary runs there and on anything newer), packs the tarball, `.deb` and `.rpm` with `packaging/package.sh` (plus `codey-install.sh`, the one-line installer, with the release key written into it), signs them, records build provenance and opens a **draft** release; check its notes and publish it, and codeys out there see it within a day. Running the workflow by hand only builds, and keeps the files as an artifact. `CODEY_TEST_RELEASE=<folder> cargo test -- --ignored` installs a tarball signed with the test key in `src/update.rs` into a scratch folder, to test the updater end to end.
 
 Working on the GNOME extension: `gnome-extension/tools/deploy.sh` hot-reloads changes to its `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
 
