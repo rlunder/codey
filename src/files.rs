@@ -28,6 +28,7 @@ pub struct FilesState {
     pub page: RefCell<Option<Rc<PanelPage>>>,
     pub extra: RefCell<Vec<String>>,
     roots: RefCell<Vec<PathBuf>>,
+    claude: RefCell<Vec<(PathBuf, String, String)>>,
     changes: Cell<bool>,
     running: Cell<bool>,
     again: Cell<bool>,
@@ -86,8 +87,8 @@ pub(crate) fn all_roots(cwd: &str, edited: &[String], extra: &[String]) -> Vec<S
     roots
 }
 
-/// Each root's files with git status codes.
-fn tree(cwd: &str, edited: &[String], extra: &[String]) -> Value {
+/// Each root's files with git status codes, and what Claude reads.
+fn tree(cwd: &str, edited: &[String], extra: &[String], since: Option<std::time::SystemTime>) -> Value {
     let roots = all_roots(cwd, edited, extra);
     if roots.is_empty() {
         return json!({ "error": "the tab's folder is gone" });
@@ -114,7 +115,7 @@ fn tree(cwd: &str, edited: &[String], extra: &[String]) -> Value {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string());
         json!({ "root": root, "name": name, "git": git, "files": files, "status": status, "truncated": truncated })
     };
-    json!({ "roots": roots.iter().map(|r| list(r)).collect::<Vec<_>>() })
+    json!({ "roots": roots.iter().map(|r| list(r)).collect::<Vec<_>>(), "claude": crate::context::listing(cwd, since) })
 }
 
 fn mime(ext: &str) -> Option<&'static str> {
@@ -152,7 +153,7 @@ impl App {
                 return not_found(req);
             };
             let Ok(path) = path.canonicalize() else { return not_found(req) };
-            let allowed = app.tabs.borrow().iter().any(|t| t.files.roots.borrow().iter().any(|r| path.starts_with(r)));
+            let allowed = app.tabs.borrow().iter().any(|t| t.files.roots.borrow().iter().any(|r| path.starts_with(r)) || t.files.claude.borrow().iter().any(|c| c.0 == path));
             let Some(size) = std::fs::metadata(&path).ok().filter(|m| allowed && m.is_file()).map(|m| m.len()) else {
                 return not_found(req);
             };
@@ -316,6 +317,21 @@ impl App {
             (r.cwd.clone(), r.repos.clone())
         };
         let roots = all_roots(&cwd, &edited, &tab.files.extra.borrow());
+        if !roots.iter().any(|r| path.starts_with(r)) {
+            if tab.files.claude.borrow().iter().all(|c| c.0 != path) {
+                *tab.files.claude.borrow_mut() = crate::context::paths(&crate::context::listing(&cwd, None));
+            }
+            let hit = tab.files.claude.borrow().iter().find(|c| c.0 == path).map(|c| (c.1.clone(), c.2.clone()));
+            if let Some((root, rel)) = hit {
+                self.ensure_files(tab);
+                if !self.panel_visible(tab, Panel::Files) {
+                    self.open_slide(tab, Panel::Files, true, false);
+                }
+                files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": false, "line": line, "end": end, "note": note, "anchor": anchor })));
+                self.files_refresh(tab);
+                return Ok(());
+            }
+        }
         let root = root_for(&path, &roots);
         if !roots.contains(&root) {
             tab.files.extra.borrow_mut().push(root.clone());
@@ -413,7 +429,7 @@ impl App {
         let file_uri = format!("file{}", rest.split('?').next().unwrap_or_default());
         let Ok((path, _)) = glib::filename_from_uri(&file_uri) else { return };
         let Ok(path) = path.canonicalize() else { return };
-        if tab.files.roots.borrow().iter().any(|r| path.starts_with(r)) {
+        if tab.files.roots.borrow().iter().any(|r| path.starts_with(r)) || tab.files.claude.borrow().iter().any(|c| c.0 == path) {
             let _ = self.files_open(tab, &path, None, None, None, anchor);
         }
     }
@@ -492,10 +508,11 @@ impl App {
             (r.cwd.clone(), r.repos.clone())
         };
         let extra = tab.files.extra.borrow().clone();
+        let since = std::fs::metadata(format!("/proc/{}", tab.pid.get())).and_then(|m| m.modified()).ok().filter(|_| tab.pid.get() > 0);
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         glib::spawn_future_local(async move {
-            let data = gio::spawn_blocking(move || tree(&cwd, &edited, &extra)).await;
+            let data = gio::spawn_blocking(move || tree(&cwd, &edited, &extra, since)).await;
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             tab.files.running.set(false);
             if let Ok(data) = data {
@@ -507,6 +524,7 @@ impl App {
                     .collect();
                 let changed = *tab.files.roots.borrow() != roots;
                 *tab.files.roots.borrow_mut() = roots;
+                *tab.files.claude.borrow_mut() = crate::context::paths(&data["claude"]);
                 files_js(&tab, &format!("codey.tree({data})"));
                 if changed {
                     app.diff_reset(&tab, false);

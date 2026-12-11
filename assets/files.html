@@ -67,6 +67,7 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .row .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.dir .nm { font-weight: 600; }
 .row .st { margin-left: auto; padding-left: 6px; font: 700 11px ui-monospace, monospace; }
+.st.warn { color: var(--warn); } .note.warn { color: var(--warn); }
 .st.A { color: var(--add); } .st.M { color: var(--mod); } .st.R { color: var(--accent); } .st.D { color: var(--del); } .st.dot { color: var(--mod); }
 .row .sub { flex: 1 1 0; color: var(--dim); font-size: 11.5px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
 .row .n { font: 11px ui-monospace, monospace; padding-left: 6px; }
@@ -167,8 +168,10 @@ tr.meta td { color: var(--dim); font-style: italic; }
   let frame = null, pending = null, line = null, end = null, note = null, anchor = null, scope = 'all', vmode = 'file', commitsOpen = new Set(), shown = null;
   let diffs = new Map(), diffError = null, seenRoots = new Set();
   let work = new Map(), workOpen = new Set(), workShown = null;
+  let claude = null, claudeRoots = new Map(), claudeSeen = false;
+  const CLAUDE = 'claude\u0001', groupKey = g => CLAUDE + g;
 
-  const rootOf = r => roots?.find(x => x.root === r) || null;
+  const rootOf = r => roots?.find(x => x.root === r) || claudeRoots.get(r) || null;
   const changesOf = r => { const d = diffs.get(r); return d && !d.error ? d : null; };
   const changes = () => changesOf(root);
   const changed = (path, r = root) => changesOf(r)?.files.find(f => f.path === path) || null;
@@ -267,6 +270,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const FOLDER = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" fill="#dcb67a" fill-opacity=".85"/></svg>';
   const FOLDER_OPEN = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h6v2h-10l-2 6z" fill="#dcb67a" fill-opacity=".6"/><path d="M3.5 7h11.5l-2 6.5h-11.5z" fill="#dcb67a"/></svg>';
   const REPO = '<svg viewBox="0 0 16 16" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2 3-5.4 4.2"/></svg>';
+  const CLAUDE_ICON = '<svg viewBox="0 0 16 16"><path fill="#d97757" d="M8 8L9.57 7.67L15.13 9.00L9.42 8.75ZM8 8L9.52 8.50L13.04 11.94L8.85 9.35ZM8 8L9.07 9.19L10.62 14.49L8.06 9.60ZM8 8L8.33 9.57L7.14 14.14L7.25 9.42ZM8 8L7.50 9.52L3.51 13.75L6.65 8.85ZM8 8L6.81 9.07L1.97 10.43L6.40 8.06ZM8 8L6.43 8.33L1.17 7.04L6.58 7.25ZM8 8L6.48 7.50L3.04 4.12L7.15 6.65ZM8 8L6.93 6.81L5.34 1.42L7.94 6.40ZM8 8L7.67 6.43L8.92 1.46L8.75 6.58ZM8 8L8.50 6.48L12.31 2.48L9.35 7.15ZM8 8L9.19 6.93L13.93 5.60L9.60 7.94Z"/></svg>';
   const TOP_FOLDER = '<svg viewBox="0 0 16 16" fill="none" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z"/></svg>';
   const PLAIN = '<svg viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.5 1.5v3h3" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 
@@ -303,7 +307,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     return ic;
   }
 
-  function fileRow(f, depth, sub, counts) {
+  function fileRow(f, depth, sub, counts, onClick) {
     const row = el('div', 'row' + (f.path === current && f.root === root ? ' on' : ''));
     row.style.paddingLeft = `${6 + depth * 14}px`;
     row.append(el('span', 'tw', ''), fileIcon(f.name));
@@ -317,7 +321,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       row.append(n);
     }
     if (f.st) row.append(el('span', 'st ' + f.st, f.st));
-    row.addEventListener('click', () => select(f.root, f.path));
+    row.addEventListener('click', onClick || (() => select(f.root, f.path)));
     return row;
   }
 
@@ -341,6 +345,45 @@ tr.meta td { color: var(--dim); font-style: italic; }
     out.append(row);
     workLine(r.root, out);
     return isOpen;
+  }
+
+  function claudeRow(it, depth, sub) {
+    const jump = it.cut && (() => reveal({ root: it.root, path: it.path, line: it.cut.line, end: it.cut.end, note: it.cut.note }));
+    const row = fileRow({ name: it.label, path: it.path, st: it.st, root: it.root }, depth, sub ?? it.desc, null, jump);
+    row.querySelector('.nm').title = `${it.root}/${it.path}` + (it.desc ? `\n${it.desc}` : '') + (it.cut ? `\n${it.cut.note}` : '');
+    if (it.cut) row.append(el('span', 'st warn', '!'));
+    return row;
+  }
+
+  function renderClaude(out) {
+    if (!claude) return;
+    const groups = claude.groups || [];
+    const isOpen = open.has(CLAUDE);
+    const row = el('div', 'row dir top');
+    row.style.paddingLeft = '6px';
+    const ic = el('span', 'ic'); ic.innerHTML = CLAUDE_ICON;
+    row.append(el('span', 'tw', isOpen ? '▾' : '▸'), ic, el('span', 'nm', 'Claude'), el('span', 'sub', 'what Claude reads here'));
+    row.title = 'Memory, CLAUDE.md files and settings that Claude Code reads for this session';
+    if (groups.some(g => g.warn)) row.append(el('span', 'st warn', '!'));
+    else if (groups.some(g => g.items.some(i => i.st))) row.append(el('span', 'st dot', '●'));
+    row.addEventListener('click', () => { isOpen ? open.delete(CLAUDE) : open.add(CLAUDE); renderTree(); });
+    out.append(row);
+    if (!isOpen) return;
+    for (const g of groups) {
+      const key = groupKey(g.name), gOpen = open.has(key);
+      const gr = el('div', 'row dir');
+      gr.style.paddingLeft = '20px';
+      gr.append(el('span', 'tw', gOpen ? '▾' : '▸'), folderIcon(gOpen), el('span', 'nm', g.name), el('span', 'sub', g.dir));
+      gr.title = g.dir;
+      if (g.warn) gr.append(el('span', 'st warn', '!'));
+      else if (g.items.some(i => i.st)) gr.append(el('span', 'st dot', '●'));
+      gr.addEventListener('click', () => { gOpen ? open.delete(key) : open.add(key); renderTree(); });
+      out.append(gr);
+      if (!gOpen) continue;
+      if (g.warn) { const n = el('div', 'note warn', g.warn); n.style.paddingLeft = '48px'; out.append(n); }
+      if (!g.items.length) { const n = el('div', 'note', g.empty); n.style.paddingLeft = '48px'; out.append(n); }
+      for (const it of g.items) out.append(claudeRow(it, 2));
+    }
   }
 
   function renderNode(r, node, prefix, depth, out) {
@@ -420,11 +463,15 @@ tr.meta td { color: var(--dim); font-style: italic; }
       return;
     }
     if (q.length) {
+      const out_claude = [];
+      for (const g of claude?.groups || []) for (const it of g.items.filter(it => matches(`claude ${g.name} ${it.label}`, q))) out_claude.push([g, it]);
+      for (const [g, it] of out_claude) box.append(claudeRow(it, 0, `Claude/${g.name}`));
       const hits = roots.flatMap(r => (r.files || []).filter(p => matches(p, q)).map(p => [r.root, p]));
       for (const [r, p] of hits.slice(0, 400)) { const [name, dir] = split(p); box.append(fileRow({ name, path: p, st: statusOf(r, p), root: r }, 0, where(r, dir))); }
-      if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
+      if (!hits.length && !out_claude.length) box.append(el('div', 'note', 'No matching files.'));
       if (hits.length > 400) box.append(el('div', 'note', `${hits.length - 400} more…`));
     } else {
+      renderClaude(box);
       for (const r of roots) {
         if (!rootRow(r, box)) continue;
         if (r.error) { box.append(el('div', 'note', r.error)); continue; }
@@ -443,6 +490,8 @@ tr.meta td { color: var(--dim); font-style: italic; }
   }
 
   function expandTo(r, path) {
+    const c = claudeRoots.get(r);
+    if (c) { open.add(CLAUDE); open.add(groupKey(c.group)); return; }
     open.add(r);
     const parts = path.split('/');
     for (let i = 1; i < parts.length; i++) open.add(dirKey(r, parts.slice(0, i).join('/')));
@@ -545,7 +594,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     end = line && r.end > line ? r.end : null;
     note = line ? r.note || null : null;
     anchor = r.anchor || null;
-    if (line) rendered = false;
+    if (line) { rendered = false; shown = null; }
     if (anchor) rendered = true;
     vmode = 'file';
     expandTo(root, r.path);
@@ -914,6 +963,14 @@ tr.meta td { color: var(--dim); font-style: italic; }
     tree(d) {
       treeError = d.error || null;
       roots = d.error ? null : d.roots;
+      claude = d.claude || null;
+      claudeRoots = new Map();
+      for (const g of claude?.groups || []) for (const it of g.items) {
+        const c = claudeRoots.get(it.root) || { root: it.root, name: g.name, group: g.name, files: [] };
+        c.files.push(it.path);
+        claudeRoots.set(it.root, c);
+      }
+      if (claude && !claudeSeen) { claudeSeen = true; open.add(groupKey('Memory')); }
       for (const r of roots || []) {
         r.tree = build(r.root, r.files || []);
         if (!seenRoots.has(r.root)) {

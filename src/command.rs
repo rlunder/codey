@@ -210,7 +210,7 @@ pub fn builtin_commands(tab_name: &str) -> Vec<Command> {
     ]
 }
 
-fn frontmatter(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn frontmatter(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(rest) = text.strip_prefix("---") else { return out };
     for line in rest.lines().skip(1).take_while(|l| l.trim() != "---") {

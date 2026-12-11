@@ -1,6 +1,7 @@
 mod appmenu;
 mod claude;
 mod command;
+mod context;
 mod codelink;
 mod cursor;
 mod demo;

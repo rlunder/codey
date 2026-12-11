@@ -72,6 +72,16 @@ pub(crate) fn root_of(dir: &Path) -> Option<String> {
     git(dir, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// The main checkout of the repository holding `dir`, the same for all of
+/// its worktrees.
+pub(crate) fn main_root_of(dir: &Path) -> Option<String> {
+    let dir = dir.ancestors().find(|d| d.is_dir())?;
+    let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = Path::new(common.trim());
+    let root = if common.file_name().is_some_and(|n| n == ".git") { common.parent()? } else { common };
+    Some(root.to_string_lossy().into_owned())
+}
+
 /// The most folders one Bash command is looked at for repositories.
 const MAX_COMMAND_DIRS: usize = 12;
 /// Bash commands whose before-state is kept while they run.
