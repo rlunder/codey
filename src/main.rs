@@ -134,6 +134,7 @@ struct App {
     runtime_findings: RefCell<Vec<doctor::Finding>>,
     plugins: RefCell<Rc<Vec<plugin::Plugin>>>,
     plugins_loaded: Cell<bool>,
+    plugins_generation: Cell<u64>,
     update: RefCell<Option<update::Release>>,
     update_checking: Cell<bool>,
     menu_buttons: RefCell<Vec<glib::WeakRef<gtk::MenuButton>>>,
@@ -406,7 +407,7 @@ impl App {
                 let (icon, tip) = match panel {
                     float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
                     float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
-                    float::Panel::Terminal => ("utilities-terminal-symbolic", "Terminal (Ctrl+`)"),
+                    float::Panel::Terminal => ("codey-terminal-symbolic", "Terminal (Ctrl+`)"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
@@ -1052,6 +1053,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         runtime_findings: RefCell::new(Vec::new()),
         plugins: RefCell::new(Rc::new(Vec::new())),
         plugins_loaded: Cell::new(false),
+        plugins_generation: Cell::new(0),
         update: RefCell::new(None),
         update_checking: Cell::new(false),
         menu_buttons: RefCell::new(Vec::new()),
@@ -1544,7 +1546,14 @@ fn install_icons(display: &gdk::Display) {
         .join("codey/icons");
     let dir = base.join("hicolor/scalable/apps");
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("codey-stage-symbolic.svg"), include_str!("../assets/icon/codey-stage-symbolic.svg"));
+    for (name, svg) in [
+        ("codey-stage-symbolic.svg", include_str!("../assets/icon/codey-stage-symbolic.svg")),
+        ("codey-terminal-symbolic.svg", include_str!("../assets/icon/codey-terminal-symbolic.svg")),
+        ("codey-pin-symbolic.svg", include_str!("../assets/icon/codey-pin-symbolic.svg")),
+        ("codey-pin-on-symbolic.svg", include_str!("../assets/icon/codey-pin-on-symbolic.svg")),
+    ] {
+        let _ = std::fs::write(dir.join(name), svg);
+    }
     gtk::IconTheme::for_display(display).add_search_path(&base);
 }
 

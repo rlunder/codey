@@ -154,6 +154,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
 - `new_tab_folder` is where new tabs start (empty means home, as does a folder that no longer exists). `codey .` and `codey --new` without a folder use the folder they were run from.
 - `check_updates` turns the daily check for a new release on or off (see [Updating](#updating)).
+- `plugins_off` lists plug-ins you turned off, by name (see [Plug-ins](#plug-ins)); Settings → Plug-ins has a switch for each.
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
 - `inline_gaps: false` turns off the gaps codey opens in the terminal for inline stage entries and code cards: a code link on a line of its own is drawn as a short link, like one inside a sentence, and a stage entry's marker stays as text. Use it with Claude Code's full-screen mode (`"tui": "fullscreen"`): there the terminal has no scrollback, so the text a gap shifts above the top of the window can't be scrolled back to.
 
@@ -323,7 +324,7 @@ A bare `#1045` is looked up in the tab's GitHub repositories (the tab's folder a
 
 ### Plug-ins
 
-codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is a folder with a `plugin.json` and a program in any language. The two built-in ones (`plugins/github` and `plugins/jira`, Python scripts calling `gh` and `jira`) are packed into codey and unpacked to `~/.local/share/codey/plugins/` at start. Your own go in `~/.config/codey/plugins/<name>/`; one with a built-in's name replaces it. Plug-ins run with your permissions, so codey loads only these two places, never plug-ins from a project folder. **Check codey** in the main menu lists each plug-in as on or off, and why.
+codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is a folder with a `plugin.json` and a program in any language. The two built-in ones (`plugins/github` and `plugins/jira`, Python scripts calling `gh` and `jira`) are packed into codey and unpacked to `~/.local/share/codey/plugins/` at start. Your own go in `~/.config/codey/plugins/<name>/`; one with a built-in's name replaces it. Plug-ins run with your permissions, so codey loads only these two places, never plug-ins from a project folder. **Settings → Plug-ins** lists them: each with a switch, and when expanded, why it isn't working (if it isn't), the commands it needs, the patterns it makes clickable, the line it adds to Claude's instructions and its folder. **Check again** there checks them all again, for example after you log in to `gh`, and picks up a plug-in you've just added. A plug-in you turn off isn't run at all. **Check codey** in the main menu lists them too.
 
 ```json
 {

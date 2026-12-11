@@ -398,7 +398,7 @@ impl App {
     fn open_settings(self: &Rc<Self>) {
         let Some(win) = self.active_win() else { return };
         let weak = Rc::downgrade(self);
-        crate::settings::present(&win.window, self.config.borrow().clone(), move |config| {
+        crate::settings::present(&win.window, self, self.config.borrow().clone(), move |config| {
             if let Some(app) = weak.upgrade() {
                 app.apply_config(config);
             }

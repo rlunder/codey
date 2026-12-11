@@ -1,5 +1,6 @@
 //! The settings window: edits `config.json`, keeping keys it doesn't know.
 
+use crate::App;
 use crate::state::Config;
 use adw::prelude::*;
 use gtk::glib;
@@ -41,7 +42,7 @@ fn refresh_fonts(widget: &impl IsA<gtk::Widget>) {
     }
 }
 
-pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Config) + 'static) {
+pub fn present(parent: &impl IsA<gtk::Widget>, app: &Rc<App>, config: Config, apply: impl Fn(Config) + 'static) {
     refresh_fonts(parent);
     let dialog = adw::PreferencesDialog::builder().title("Settings").search_enabled(true).build();
     let config = Rc::new(RefCell::new(config));
@@ -210,5 +211,151 @@ pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Co
     page.add(&file);
 
     dialog.add(&page);
+    let save_dyn: Rc<dyn Fn()> = save.clone();
+    dialog.add(&plugins_page(app, &config, &save_dyn));
     dialog.present(Some(parent));
+}
+
+fn open_folder(widget: &impl IsA<gtk::Widget>, dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let window = widget.as_ref().root().and_downcast::<gtk::Window>();
+    gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(dir))).launch(window.as_ref(), None::<&gtk::gio::Cancellable>, |_| {});
+}
+
+fn detail(title: &str, text: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(title).subtitle(glib::markup_escape_text(text)).subtitle_selectable(true).build();
+    row.add_css_class("property");
+    row
+}
+
+/// One plug-in: on or off and why, a switch, and what it does when expanded.
+fn plugin_row(p: &crate::plugin::Plugin, toggle: impl Fn(&str, bool) + 'static) -> adw::ExpanderRow {
+    let row = adw::ExpanderRow::builder().title(&p.runner.name).subtitle(glib::markup_escape_text(&p.runner.description)).build();
+    if p.off.is_some() && !p.disabled {
+        let state = gtk::Label::builder().label("Not working").valign(gtk::Align::Center).build();
+        state.add_css_class("warning");
+        state.add_css_class("caption-heading");
+        row.add_suffix(&state);
+    }
+    let switch = gtk::Switch::builder().active(!p.disabled).valign(gtk::Align::Center).tooltip_text("Use this plug-in").build();
+    let name = p.runner.name.clone();
+    switch.connect_state_set(move |_, on| {
+        toggle(&name, on);
+        glib::Propagation::Proceed
+    });
+    row.add_suffix(&switch);
+
+    if let (Some(why), false) = (&p.off, p.disabled) {
+        row.add_row(&detail("Why it isn't working", why));
+    }
+    if !p.requires.is_empty() {
+        row.add_row(&detail("Needs these commands to succeed", &p.requires.join("\n")));
+    }
+    if !p.patterns.is_empty() {
+        row.add_row(&detail("Makes these clickable (patterns)", &p.patterns.join("\n")));
+    }
+    if let Some(text) = &p.instructions {
+        row.add_row(&detail("Tells Claude sessions", text));
+    }
+    let folder = detail(p.runner.source(), &crate::shell::tilde(&p.runner.dir().to_string_lossy()));
+    let open = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open the folder").build();
+    open.add_css_class("flat");
+    let dir = p.runner.dir().to_path_buf();
+    open.connect_clicked(move |b| open_folder(b, &dir));
+    folder.add_suffix(&open);
+    row.add_row(&folder);
+    row
+}
+
+fn plugins_page(app: &Rc<App>, config: &Rc<RefCell<Config>>, save: &Rc<dyn Fn()>) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Plug-ins").icon_name("application-x-addon-symbolic").build();
+    let group = adw::PreferencesGroup::builder()
+        .title("Plug-ins")
+        .description("Plug-ins make references like PROJ-123 or #45 clickable in the terminal, and show what a branch is about in the files panel. They run with your permissions.")
+        .build();
+    let again = gtk::Button::builder().label("Check again").valign(gtk::Align::Center).tooltip_text("Check every plug-in again, for example after logging in to gh or jira").build();
+    again.add_css_class("flat");
+    group.set_header_suffix(Some(&again));
+    page.add(&group);
+
+    let rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::default();
+    let fill: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let reload = {
+        let (app, again, fill) = (Rc::downgrade(app), again.clone(), Rc::downgrade(&fill));
+        Rc::new(move || {
+            let Some(app) = app.upgrade() else { return };
+            again.set_sensitive(false);
+            again.set_label("Checking…");
+            let (again, fill) = (again.clone(), fill.clone());
+            app.reload_plugins(move || {
+                again.set_sensitive(true);
+                again.set_label("Check again");
+                if let Some(fill) = fill.upgrade().and_then(|f| f.borrow().clone()) {
+                    fill();
+                }
+            });
+        })
+    };
+    {
+        let (reload, keep) = (reload.clone(), fill.clone());
+        again.connect_clicked(move |_| {
+            let _ = &keep;
+            reload();
+        });
+    }
+    let toggle: Rc<dyn Fn(&str, bool)> = {
+        let (config, save, reload) = (config.clone(), save.clone(), reload.clone());
+        Rc::new(move |name: &str, on: bool| {
+            {
+                let mut c = config.borrow_mut();
+                c.plugins_off.retain(|n| n != name);
+                if !on {
+                    c.plugins_off.push(name.to_string());
+                }
+            }
+            save();
+            reload();
+        })
+    };
+    *fill.borrow_mut() = Some({
+        let (app, group, rows) = (Rc::downgrade(app), group.clone(), rows.clone());
+        Rc::new(move || {
+            let Some(app) = app.upgrade() else { return };
+            for row in rows.borrow_mut().drain(..) {
+                group.remove(&row);
+            }
+            for p in app.plugins.borrow().iter() {
+                let toggle = toggle.clone();
+                let row = plugin_row(p, move |name, on| {
+                    let (toggle, name) = (toggle.clone(), name.to_string());
+                    glib::idle_add_local_once(move || toggle(&name, on));
+                });
+                group.add(&row);
+                rows.borrow_mut().push(row);
+            }
+        })
+    });
+    if let Some(fill) = fill.borrow().clone() {
+        fill();
+    }
+
+    let own = adw::PreferencesGroup::builder()
+        .title("Your own")
+        .description("A plug-in is a folder with a plugin.json and a program in any language. One with a built-in's name replaces it. Press Check again after adding one.")
+        .build();
+    let folder = adw::ActionRow::builder().title("Your plug-ins folder").subtitle(crate::shell::tilde(&crate::plugin::user_dir().to_string_lossy())).build();
+    let open = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open the folder").build();
+    open.add_css_class("flat");
+    open.connect_clicked(|b| open_folder(b, &crate::plugin::user_dir()));
+    folder.add_suffix(&open);
+    own.add(&folder);
+    let how = adw::ActionRow::builder().title("How to write a plug-in").activatable(true).build();
+    how.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+    how.connect_activated(|row| {
+        let window = row.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new("https://github.com/rlunder/codey#plug-ins").launch(window.as_ref(), None::<&gtk::gio::Cancellable>, |_| {});
+    });
+    own.add(&how);
+    page.add(&own);
+    page
 }

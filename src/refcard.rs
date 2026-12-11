@@ -33,10 +33,22 @@ struct Looked {
 
 impl App {
     pub(crate) fn load_plugins(self: &Rc<Self>) {
+        self.reload_plugins(|| {});
+    }
+
+    /// Finds and checks the plug-ins again (after a login, or a switch in
+    /// Settings), then calls `done`. A newer reload wins over an older one.
+    pub(crate) fn reload_plugins(self: &Rc<Self>, done: impl FnOnce() + 'static) {
         let weak = Rc::downgrade(self);
+        let generation = self.plugins_generation.get() + 1;
+        self.plugins_generation.set(generation);
+        let turned_off = self.config.borrow().plugins_off.clone();
         glib::spawn_future_local(async move {
-            let Ok(found) = gio::spawn_blocking(plugin::find_all).await else { return };
+            let Ok(found) = gio::spawn_blocking(move || plugin::find_all(&turned_off)).await else { return };
             let Some(app) = weak.upgrade() else { return };
+            if app.plugins_generation.get() != generation {
+                return;
+            }
             let plugins: Vec<Plugin> = found.into_iter().map(Plugin::compile).collect();
             for p in &plugins {
                 match &p.off {
@@ -56,6 +68,7 @@ impl App {
                 app.add_ref_regexes(&term);
             }
             app.refresh_badges();
+            done();
         });
     }
 

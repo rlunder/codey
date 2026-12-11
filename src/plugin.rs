@@ -52,7 +52,9 @@ pub struct Runner {
 /// A plug-in as found and checked, before its patterns are compiled.
 pub struct Found {
     pub runner: Runner,
+    pub requires: Vec<String>,
     pub state: Result<Probe, String>,
+    pub disabled: bool,
 }
 
 /// What a plug-in's `patterns` answer gives: its reference patterns and an
@@ -64,10 +66,29 @@ pub struct Probe {
 
 pub struct Plugin {
     pub runner: Runner,
+    pub requires: Vec<String>,
     pub patterns: Vec<String>,
     pub instructions: Option<String>,
     regexes: Vec<onig::Regex>,
     pub off: Option<String>,
+    pub disabled: bool,
+}
+
+impl Runner {
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where the plug-in comes from, for the settings: built in, or the user's own.
+    pub fn source(&self) -> &'static str {
+        if !self.dir.starts_with(user_dir()) {
+            "Built in"
+        } else if BUILTIN.iter().any(|(name, _)| *name == self.name) {
+            "Yours, replacing the built-in one"
+        } else {
+            "Yours"
+        }
+    }
 }
 
 fn builtin_dir() -> PathBuf {
@@ -198,8 +219,9 @@ fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Probe, String> {
     })
 }
 
-/// Unpacks the built-ins, then finds and checks every plug-in. Blocking.
-pub fn find_all() -> Vec<Found> {
+/// Unpacks the built-ins, then finds and checks every plug-in except those
+/// named in `turned_off`, which aren't run at all. Blocking.
+pub fn find_all(turned_off: &[String]) -> Vec<Found> {
     unpack_builtin();
     manifests()
         .into_iter()
@@ -212,14 +234,19 @@ pub fn find_all() -> Vec<Found> {
                     run: m.run,
                     timeout: Duration::from_secs(m.timeout),
                 };
-                let state = check(&runner, &m.requires);
-                Found { runner, state }
+                let requires = m.requires.iter().map(|argv| argv.join(" ")).collect();
+                let disabled = turned_off.contains(&runner.name);
+                let state = if disabled { Err("turned off in Settings".into()) } else { check(&runner, &m.requires) };
+                Found { runner, requires, state, disabled }
             }
             Err(e) => {
                 let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let disabled = turned_off.contains(&name);
                 Found {
                     runner: Runner { name, description: String::new(), dir, run: vec![], timeout: Duration::from_secs(1) },
+                    requires: vec![],
                     state: Err(e),
+                    disabled,
                 }
             }
         })
@@ -243,7 +270,7 @@ impl Plugin {
                 Err(e) => eprintln!("codey: plug-in {}: bad pattern {p}: {e}", found.runner.name),
             }
         }
-        Plugin { runner: found.runner, patterns: good, instructions, regexes, off }
+        Plugin { runner: found.runner, requires: found.requires, patterns: good, instructions, regexes, off, disabled: found.disabled }
     }
 
     /// Whether `text` as a whole is one of this plug-in's references.
@@ -325,7 +352,9 @@ mod tests {
     fn claims_whole_text() {
         let p = Plugin::compile(Found {
             runner: Runner { name: "t".into(), description: String::new(), dir: PathBuf::new(), run: vec![], timeout: Duration::from_secs(1) },
+            requires: vec![],
             state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None }),
+            disabled: false,
         });
         assert!(p.claims("DUT-12"));
         assert!(p.claims("#45"));

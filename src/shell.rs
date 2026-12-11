@@ -43,7 +43,7 @@ impl App {
             .ellipsize(gtk::pango::EllipsizeMode::Start)
             .build();
         folder.add_css_class("codey-shell-folder");
-        let pin = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin next to the terminal").build();
+        let pin = gtk::Button::builder().icon_name("codey-pin-symbolic").tooltip_text("Pin next to the terminal").build();
         let close = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Close (Ctrl+`)").build();
         for b in [&pin, &close] {
             b.add_css_class("flat");
@@ -120,9 +120,11 @@ impl App {
         let Some(p) = slot.as_ref() else { return };
         if mode == "pinned" {
             p.pin.add_css_class("codey-shell-on");
+            p.pin.set_icon_name("codey-pin-on-symbolic");
             p.pin.set_tooltip_text(Some("Unpin"));
         } else {
             p.pin.remove_css_class("codey-shell-on");
+            p.pin.set_icon_name("codey-pin-symbolic");
             p.pin.set_tooltip_text(Some("Pin next to the terminal"));
         }
         if mode == "hidden" {
@@ -142,7 +144,7 @@ impl App {
     }
 }
 
-fn tilde(path: &str) -> String {
+pub(crate) fn tilde(path: &str) -> String {
     let home = crate::state::home_dir();
     match path.strip_prefix(&home) {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
