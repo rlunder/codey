@@ -23,6 +23,8 @@ const CSS: &str = "
 .codey-pill.attn { background-color: alpha(#e8875f, 0.25); }
 .codey-menu-heading { margin: 12px 6px 6px 6px; }
 .codey-menu-empty { margin: 18px; }
+.codey-slide-grip { min-width: 6px; margin-right: -1px; }
+.codey-slide-grip:hover { background-color: alpha(@accent_color, 0.5); }
 .codey-slide { background-color: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.15); box-shadow: -8px 0 24px alpha(black, 0.35); }
 headerbar.codey-header { box-shadow: inset 0 -1px alpha(currentColor, 0.22); padding-bottom: 0; margin: 0; min-height: 40px; }
 .top-bar > windowhandle > box { padding: 0; margin: 0; }

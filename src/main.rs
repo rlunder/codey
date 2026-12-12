@@ -539,6 +539,7 @@ impl App {
                 }
             });
         }
+        self.attach_slide_resize(&tab);
         if let Some(panel) = self.pinned(&tab) {
             self.show_pane(&tab, panel);
         }

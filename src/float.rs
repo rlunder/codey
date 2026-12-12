@@ -102,6 +102,7 @@ pub struct Popup {
     panel: Panel,
     revealer: gtk::Revealer,
     frame: gtk::Box,
+    grip: gtk::Box,
     motion: gtk::EventControllerMotion,
     timer: Option<glib::SourceId>,
     sticky: bool,
@@ -348,20 +349,76 @@ impl App {
         web.set_visible(true);
         web.set_vexpand(true);
         frame.append(&web);
+        let holder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let grip = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        grip.add_css_class("codey-slide-grip");
+        grip.set_cursor_from_name(Some("col-resize"));
+        grip.set_tooltip_text(Some("Drag to resize"));
+        holder.append(&grip);
+        holder.append(&frame);
         let revealer = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideLeft)
             .transition_duration(180)
             .halign(gtk::Align::End)
             .valign(gtk::Align::Fill)
-            .child(&frame)
+            .child(&holder)
             .build();
         let motion = gtk::EventControllerMotion::new();
-        frame.add_controller(motion.clone());
+        holder.add_controller(motion.clone());
         tab.overlay.add_overlay(&revealer);
         revealer.set_reveal_child(true);
-        *tab.popup.borrow_mut() = Some(Popup { panel, revealer, frame, motion, timer: None, sticky, timed });
+        *tab.popup.borrow_mut() = Some(Popup { panel, revealer, frame, grip, motion, timer: None, sticky, timed });
         self.panel_showing(tab, panel, "floating");
         self.arm_popup_timer(tab);
+    }
+
+    /// Dragging a sliding panel's left edge sets its width, the same one it
+    /// has when pinned. The drag is the tab's, not the edge's: the pointer
+    /// leaves the thin edge as soon as it moves.
+    pub(crate) fn attach_slide_resize(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let drag = gtk::GestureDrag::new();
+        let start = Rc::new(std::cell::Cell::new(0));
+        {
+            let (start, weak) = (start.clone(), Rc::downgrade(tab));
+            drag.connect_drag_begin(move |g, x, y| {
+                let Some(tab) = weak.upgrade() else { return };
+                let slot = tab.popup.borrow();
+                let on_grip = slot.as_ref().and_then(|p| Some((p, p.grip.compute_bounds(&tab.overlay)?))).filter(|(_, b)| b.contains_point(&gtk::graphene::Point::new(x as f32, y as f32)));
+                match on_grip {
+                    Some((p, _)) => {
+                        start.set(p.frame.width());
+                        g.set_state(gtk::EventSequenceState::Claimed);
+                    }
+                    None => {
+                        start.set(0);
+                        g.set_state(gtk::EventSequenceState::Denied);
+                    }
+                }
+            });
+        }
+        {
+            let (start, weak) = (start.clone(), Rc::downgrade(tab));
+            drag.connect_drag_update(move |_, dx, _| {
+                let Some(tab) = weak.upgrade().filter(|_| start.get() > 0) else { return };
+                let max = (tab.overlay.width() - 60).max(320);
+                if let Some(p) = tab.popup.borrow().as_ref() {
+                    p.frame.set_size_request((start.get() - dx as i32).clamp(320, max), -1);
+                }
+            });
+        }
+        {
+            let (weak_app, weak_tab) = (Rc::downgrade(self), Rc::downgrade(tab));
+            drag.connect_drag_end(move |_, _, _| {
+                let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+                if start.replace(0) == 0 {
+                    return;
+                }
+                let Some((panel, w)) = tab.popup.borrow().as_ref().map(|p| (p.panel, p.frame.size_request().0)) else { return };
+                tab.record.borrow_mut().panel_widths.insert(panel.name().into(), w);
+                app.save_if_changed();
+            });
+        }
+        tab.overlay.add_controller(drag);
     }
 
     fn arm_popup_timer(self: &Rc<Self>, tab: &Rc<Tab>) {
