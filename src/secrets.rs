@@ -13,8 +13,12 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CLIPBOARD_CLEAR_SECS: u32 = 45;
+
+const IDENTITY_HELP: &str = "The issuer's /.well-known/openid-configuration names the endpoints; for Entra that is https://login.microsoftonline.com/<tenant or organizations>/v2.0. offline_access is added to the scopes, for the refresh token. Without a redirect URI codey listens on 127.0.0.1 on any port; the app must allow that (Entra: a \"Mobile and desktop applications\" redirect http://localhost).";
 
 const PROMISE: &str = "Claude never sees these values.";
 const HOW: &str = "Claude asks for a secret here and uses it with `codey secret run NAME -- command`: the value goes into that command's environment, and wherever it shows up in the output Claude sees *** instead. Nothing Claude can call returns a value, not the tools, the socket nor this panel, and what you type here goes into a field no page script can read. Values stay in the GNOME keyring.\n\nThis guards against accidents, not against a command written to leak a value: a program that encodes the value before printing it gets past the mask.";
@@ -237,6 +241,9 @@ impl App {
         for info in list.iter() {
             let mut facts = vec![format!("set {}", ago(info.modified))];
             facts.extend(expiry(info));
+            if let Some(id) = &info.identity {
+                facts.push(format!("signs in at {}, refreshes itself", id.provider()));
+            }
             if used.contains(&info.name) {
                 facts.push("used in this tab".into());
             }
@@ -250,7 +257,7 @@ impl App {
                 row.add_css_class("codey-secret-expired");
             }
             let copy = button("edit-copy-symbolic", "Copy the value (the clipboard is cleared after 45 s)");
-            let replace = button("document-edit-symbolic", "Enter a new value");
+            let replace = button("document-edit-symbolic", if info.identity.is_some() { "Sign in again, or change the sign-in" } else { "Enter a new value" });
             let delete = button("user-trash-symbolic", "Delete");
             if !info.url.is_empty() {
                 let open = button("adw-external-link-symbolic", &format!("Open {}", host(&info.url)));
@@ -458,8 +465,11 @@ impl App {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
         card.add_css_class("card");
         card.add_css_class("codey-secrets-form");
+        let signs_in = existing.as_ref().is_some_and(|e| e.identity.is_some());
         let title = match (&kind, checking, existing.is_some()) {
             (FormKind::Add, _, _) => "Add a secret".to_string(),
+            (FormKind::Replace(_), _, _) if signs_in => format!("Sign in for {name}"),
+            (FormKind::Pending(_), false, _) if signs_in => format!("Claude asks you to sign in for {name}"),
             (_, true, _) => format!("Claude asks you to check {name}"),
             (FormKind::Replace(_), _, _) => format!("New value for {name}"),
             (_, _, true) => format!("Claude asks for a new value for {name}"),
@@ -504,14 +514,48 @@ impl App {
             adw::EntryRow::builder().title("Description (optional)").text(text).build()
         });
         let url_row = (!checking).then(|| adw::EntryRow::builder().title("Where to get it: URL (optional)").text(&link).build());
+        let ident = existing.as_ref().and_then(|e| e.identity.clone());
+        let signin = (!checking).then(|| {
+            adw::SwitchRow::builder()
+                .title("Get it by signing in")
+                .subtitle("OpenID Connect: codey opens your browser to sign in and refreshes the token itself")
+                .active(ident.is_some())
+                .build()
+        });
+        let id_rows = (!checking).then(|| {
+            let d = ident.clone().unwrap_or_default();
+            let row = |title: &str, text: &str| adw::EntryRow::builder().title(title).text(text).build();
+            let rows = IdRows {
+                issuer: row("Issuer URL", &d.issuer),
+                client_id: row("Client id", &d.client_id),
+                scopes: row("Scopes", &d.scopes),
+                client_secret: row("Client secret (name of a secret, optional)", &d.client_secret),
+                redirect: row("Redirect URI (optional)", &d.redirect),
+                expander: adw::ExpanderRow::builder().title("Sign-in settings").subtitle(if ident.is_some() { d.provider() } else { String::new() }).expanded(ident.is_none()).build(),
+            };
+            for r in rows.all() {
+                rows.expander.add_row(r);
+            }
+            rows.expander.add_row(&gtk::ListBoxRow::builder().activatable(false).child(&label(IDENTITY_HELP, &["dim-label", "codey-secrets-help"])).build());
+            rows
+        });
         if let Some(r) = &name_row {
             group.append(r);
         }
+        if let Some(r) = &signin {
+            group.append(r);
+        }
         group.append(&value_row);
+        if let Some(rows) = &id_rows {
+            group.append(&rows.expander);
+        }
         for r in [&desc_row, &url_row].into_iter().flatten() {
             group.append(r);
         }
         card.append(&group);
+        let waiting = label("", &["dim-label"]);
+        waiting.set_visible(false);
+        card.append(&waiting);
         let error = label("", &["error"]);
         error.set_visible(false);
         card.append(&error);
@@ -522,10 +566,24 @@ impl App {
         buttons.append(&cancel);
         buttons.append(&save);
         card.append(&buttons);
+        if let (Some(sw), Some(rows)) = (&signin, &id_rows) {
+            let sync = {
+                let (value_row, rows, save) = (value_row.clone(), rows.clone(), save.clone());
+                move |on: bool| {
+                    value_row.set_visible(!on);
+                    rows.expander.set_visible(on);
+                    save.set_label(if on { "Sign in" } else { "Save" });
+                }
+            };
+            sync(sw.is_active());
+            sw.connect_active_notify(move |sw| sync(sw.is_active()));
+        }
+        let cancel_flag = Arc::new(AtomicBool::new(false));
 
         let done: Rc<dyn Fn(&str)> = {
-            let (wa, wt, kind, value_row) = (Rc::downgrade(self), Rc::downgrade(tab), kind.clone(), value_row.clone());
+            let (wa, wt, kind, value_row, flag) = (Rc::downgrade(self), Rc::downgrade(tab), kind.clone(), value_row.clone(), cancel_flag.clone());
             Rc::new(move |status: &str| {
+                flag.store(true, Ordering::Relaxed);
                 value_row.set_text("");
                 let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) else { return };
                 match &kind {
@@ -554,6 +612,8 @@ impl App {
         let submit = {
             let (wa, wt) = (Rc::downgrade(self), Rc::downgrade(tab));
             let (name_row, value_row, desc_row, url_row, error, save) = (name_row.clone(), value_row.clone(), desc_row.clone(), url_row.clone(), error.clone(), save.clone());
+            let (signin, id_rows, waiting, card, flag) = (signin.clone(), id_rows.clone(), waiting.clone(), card.clone(), cancel_flag.clone());
+            let had_identity = ident.is_some();
             let fixed_name = name.clone();
             let done = done.clone();
             Rc::new(move || {
@@ -563,10 +623,15 @@ impl App {
                 };
                 let name = name_row.as_ref().map(|r| r.text().trim().to_string()).unwrap_or_else(|| fixed_name.clone());
                 let value = value_row.text().trim().to_string();
+                let identity = signin.as_ref().filter(|s| s.is_active()).and(id_rows.as_ref()).map(IdRows::identity);
                 if !keyring::valid_name(&name) {
                     return fail("Name: letters, digits and _, not starting with a digit.");
                 }
-                if value.is_empty() {
+                if let Some(id) = &identity {
+                    if let Err(e) = id.check() {
+                        return fail(&e);
+                    }
+                } else if value.is_empty() {
                     return fail("Enter a value.");
                 }
                 let desc = desc_row.as_ref().map(|r| r.text().trim().to_string());
@@ -574,14 +639,29 @@ impl App {
                 if url.as_deref().is_some_and(|u| !u.is_empty() && !u.starts_with("https://") && !u.starts_with("http://")) {
                     return fail("The URL must start with http:// or https://");
                 }
+                let mut changes: Vec<(&str, String)> = Vec::new();
+                changes.extend(desc.map(|d| ("description", d)));
+                changes.extend(url.map(|u| ("url", u)));
+                error.set_visible(false);
                 save.set_sensitive(false);
-                let (wa, wt, error, save, done) = (wa.clone(), wt.clone(), error.clone(), save.clone(), done.clone());
+                let (wa, wt, error, save, done, waiting, card, flag) = (wa.clone(), wt.clone(), error.clone(), save.clone(), done.clone(), waiting.clone(), card.clone(), flag.clone());
                 glib::spawn_future_local(async move {
                     let result = if checking {
                         keyring::lookup(&name).await.map(|stored| if stored.is_some_and(|s| s.trim() == value) { "match" } else { "mismatch" })
+                    } else if let Some(id) = identity {
+                        changes.extend(id.changes());
+                        sign_in(&name, &id, changes, &card, &waiting, flag).await.map(|()| "stored")
                     } else {
-                        keyring::store(&name, &value, desc.as_deref(), url.as_deref()).await.map(|()| "stored")
+                        if had_identity {
+                            changes.extend(crate::oidc::Identity::default().changes());
+                        }
+                        let stored = keyring::store(&name, &value, &changes).await;
+                        if stored.is_ok() && had_identity {
+                            let _ = keyring::remove_refresh(&name).await;
+                        }
+                        stored.map(|()| "stored")
                     };
+                    waiting.set_visible(false);
                     drop(value);
                     save.set_sensitive(true);
                     match result {
@@ -594,8 +674,9 @@ impl App {
                                 app.secrets_refresh(&tab);
                             }
                         }
+                        Err(e) if e == "cancelled" => {}
                         Err(e) => {
-                            error.set_label(&format!("The keyring: {e}"));
+                            error.set_label(&e);
                             error.set_visible(true);
                         }
                     }
@@ -606,7 +687,9 @@ impl App {
             let submit = submit.clone();
             save.connect_clicked(move |_| submit());
         }
-        for row in [name_row.clone(), Some(value_row.clone().upcast::<adw::EntryRow>()), desc_row.clone(), url_row.clone()].into_iter().flatten() {
+        let mut rows: Vec<adw::EntryRow> = [name_row.clone(), Some(value_row.clone().upcast::<adw::EntryRow>()), desc_row.clone(), url_row.clone()].into_iter().flatten().collect();
+        rows.extend(id_rows.iter().flat_map(|r| r.all().into_iter().cloned()));
+        for row in rows {
             let submit = submit.clone();
             row.connect_entry_activated(move |_| submit());
         }
@@ -614,7 +697,11 @@ impl App {
         let slot = tab.secrets.panel.borrow();
         let Some(p) = slot.as_ref() else { return };
         p.form_slot.append(&card);
-        let focus: gtk::Widget = name_row.map(|r| r.upcast()).unwrap_or_else(|| value_row.upcast());
+        let focus: gtk::Widget = match (name_row, ident.is_some()) {
+            (Some(r), _) => r.upcast(),
+            (None, true) => save.clone().upcast(),
+            (None, false) => value_row.upcast(),
+        };
         *p.focus.borrow_mut() = Some(focus.clone());
         *tab.secrets.form.borrow_mut() = Some(kind);
         glib::idle_add_local_once(move || {
@@ -631,6 +718,57 @@ impl App {
         }
         tab.secrets.used.borrow_mut().extend(names);
         self.secrets_rows(tab);
+    }
+}
+
+#[derive(Clone)]
+struct IdRows {
+    expander: adw::ExpanderRow,
+    issuer: adw::EntryRow,
+    client_id: adw::EntryRow,
+    scopes: adw::EntryRow,
+    client_secret: adw::EntryRow,
+    redirect: adw::EntryRow,
+}
+
+impl IdRows {
+    fn all(&self) -> [&adw::EntryRow; 5] {
+        [&self.issuer, &self.client_id, &self.scopes, &self.client_secret, &self.redirect]
+    }
+
+    fn identity(&self) -> crate::oidc::Identity {
+        let t = |r: &adw::EntryRow| r.text().trim().to_string();
+        crate::oidc::Identity {
+            issuer: t(&self.issuer).trim_end_matches('/').to_string(),
+            client_id: t(&self.client_id),
+            scopes: t(&self.scopes),
+            client_secret: t(&self.client_secret),
+            redirect: t(&self.redirect),
+        }
+    }
+}
+
+/// Runs a sign-in for `name` and stores what it brings back: the access
+/// token as the value, the refresh token as its own item.
+async fn sign_in(name: &str, id: &crate::oidc::Identity, mut changes: Vec<(&str, String)>, card: &gtk::Box, waiting: &gtk::Label, cancel: Arc<AtomicBool>) -> Result<(), String> {
+    let client_secret = if id.client_secret.is_empty() {
+        None
+    } else {
+        Some(keyring::lookup(&id.client_secret).await?.ok_or_else(|| format!("No secret named {} holds the client secret.", id.client_secret))?)
+    };
+    waiting.set_label(&format!("Finding {}…", id.provider()));
+    waiting.set_visible(true);
+    let start = id.clone();
+    let pending = gio::spawn_blocking(move || crate::oidc::start(&start)).await.map_err(|_| "the sign-in stopped".to_string())??;
+    launch(card, &pending.url);
+    waiting.set_label("Waiting for the sign-in in your browser…");
+    let finish = id.clone();
+    let tokens = gio::spawn_blocking(move || pending.finish(&finish, client_secret.as_deref(), cancel)).await.map_err(|_| "the sign-in stopped".to_string())??;
+    changes.push(("expires", tokens.expires.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs().to_string()).unwrap_or_default()));
+    keyring::store(name, &tokens.access, &changes).await?;
+    match &tokens.refresh {
+        Some(r) => keyring::store_refresh(name, r).await,
+        None => keyring::remove_refresh(name).await,
     }
 }
 

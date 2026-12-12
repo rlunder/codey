@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 .iter()
                 .map(|s| {
                     let mut line = format!("{:width$}  set {:<15}", s.name, ago(s.modified));
-                    for part in [expiry(s), Some(s.description.clone()), (!s.url.is_empty()).then(|| format!("<{}>", s.url))].into_iter().flatten() {
+                    for part in [expiry(s), s.identity.as_ref().map(|i| format!("signs in at {}", i.provider())), Some(s.description.clone()), (!s.url.is_empty()).then(|| format!("<{}>", s.url))].into_iter().flatten() {
                         if !part.is_empty() {
                             line.push_str("  ");
                             line.push_str(&part);
@@ -97,6 +97,36 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+const REFRESH_AHEAD: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// For a secret filled by a sign-in: a new token from the refresh token
+/// when the value has expired or is about to. One process at a time per
+/// secret; the others find it fresh once they get the lock.
+fn fresh(name: &str) -> Result<(), String> {
+    let due = |info: &keyring::Info| info.identity.is_some() && info.expires.is_some_and(|t| t <= SystemTime::now() + REFRESH_AHEAD);
+    if !block(keyring::list())?.iter().any(|i| i.name == name && due(i)) {
+        return Ok(());
+    }
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{dir}/codey-refresh-{}-{name}.lock", crate::app_id())).map_err(|e| e.to_string())?;
+    unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) };
+    let Some(info) = block(keyring::list())?.into_iter().find(|i| i.name == name).filter(due) else { return Ok(()) };
+    let Some(id) = info.identity else { return Ok(()) };
+    let token = block(keyring::lookup_refresh(name))?.ok_or("there is no refresh token")?;
+    let client_secret = if id.client_secret.is_empty() {
+        None
+    } else {
+        Some(block(keyring::lookup(&id.client_secret))?.ok_or_else(|| format!("no secret named {} holds the client secret", id.client_secret))?)
+    };
+    let t = crate::oidc::refresh(&id, &token, client_secret.as_deref())?;
+    let expires = t.expires.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs().to_string()).unwrap_or_default();
+    block(keyring::store(name, &t.access, &[("expires", expires)]))?;
+    if let Some(r) = &t.refresh {
+        block(keyring::store_refresh(name, r))?;
+    }
+    Ok(())
 }
 
 fn mask(line: &[u8], values: &[Vec<u8>]) -> Vec<u8> {
@@ -144,6 +174,9 @@ fn run(args: &[String]) -> i32 {
         let (name, env) = spec.split_once(':').unwrap_or((spec, spec));
         if !keyring::valid_name(name) || !keyring::valid_name(env) {
             return fail(format!("invalid secret \"{spec}\""), 2);
+        }
+        if let Err(e) = fresh(name) {
+            return fail(format!("{name} has expired and refreshing it failed ({e}): ask the user to sign in again with the request_secret tool"), 3);
         }
         let value = match block(keyring::lookup(name)) {
             Ok(Some(v)) => v.trim().to_string(),

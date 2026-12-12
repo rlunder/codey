@@ -69,6 +69,7 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-secrets-head { min-height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 .codey-secrets-body { padding: 12px; }
 .codey-secrets-form { padding: 12px; }
+.codey-secrets-help { padding: 8px 12px; font-size: 0.9em; }
 .codey-secret-expired .subtitle { color: @error_color; opacity: 1; }
 .codey-caption { background-color: rgba(12,14,18,.82); color: #f4f4f4; font-size: 26px; font-weight: 500; padding: 10px 24px; border-radius: 10px; margin-bottom: 110px; opacity: 0; transition: opacity 180ms ease-out; }
 .codey-caption.shown { opacity: 1; }

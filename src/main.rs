@@ -25,6 +25,7 @@ mod record;
 mod refcard;
 mod search;
 mod keyring;
+mod oidc;
 mod secret_cli;
 mod secrets;
 mod settings;

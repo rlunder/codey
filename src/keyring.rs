@@ -1,7 +1,10 @@
 //! codey's secrets in the GNOME keyring, through the Secret Service D-Bus
 //! API (what libsecret wraps), so codey needs no libsecret. One item per
 //! secret in the default collection, with the schema `<app id>.Secret` and
-//! the attributes `name`, `description` and `url`. Values stay in codey:
+//! the attributes `name`, `description`, `url` and, for one filled by a
+//! sign-in, the identity's (`oidc_*`) and `expires`. Refresh tokens are
+//! items of their own under `<app id>.Refresh`, so nothing that lists or
+//! runs secrets ever sees them. Values stay in codey:
 //! they go to the keyring, the clipboard, a comparison, a child process's
 //! environment or the expiry check, never to a page, a reply or a log.
 
@@ -25,8 +28,15 @@ pub struct Info {
     pub description: String,
     pub url: String,
     pub modified: SystemTime,
-    /// When the value, a JWT, stops being valid.
+    /// When the value stops being valid: a JWT's `exp`, or what the sign-in said.
     pub expires: Option<SystemTime>,
+    pub identity: Option<crate::oidc::Identity>,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Secret,
+    Refresh,
 }
 
 /// Names are environment-variable names, so `codey secret run` can export them as they are.
@@ -83,12 +93,15 @@ async fn search(conn: &gio::DBusConnection, attrs: HashMap<String, String>) -> R
     Ok(unlocked)
 }
 
-fn schema() -> String {
-    format!("{}.Secret", crate::app_id())
+fn schema(kind: Kind) -> String {
+    format!("{}.{}", crate::app_id(), match kind {
+        Kind::Secret => "Secret",
+        Kind::Refresh => "Refresh",
+    })
 }
 
-fn attrs(name: Option<&str>) -> HashMap<String, String> {
-    let mut a = HashMap::from([("xdg:schema".to_string(), schema())]);
+fn attrs(kind: Kind, name: Option<&str>) -> HashMap<String, String> {
+    let mut a = HashMap::from([("xdg:schema".to_string(), schema(kind))]);
     if let Some(n) = name {
         a.insert("name".into(), n.into());
     }
@@ -145,7 +158,7 @@ fn base64url(s: &str) -> Option<Vec<u8>> {
 /// Every secret, by name. Reads the values only to find JWT expiry.
 pub async fn list() -> Result<Vec<Info>, String> {
     let conn = bus().await?;
-    let items = search(&conn, attrs(None)).await?;
+    let items = search(&conn, attrs(Kind::Secret, None)).await?;
     let session = session(&conn).await?;
     let mut out = Vec::new();
     for item in items {
@@ -153,8 +166,13 @@ pub async fn list() -> Result<Vec<Info>, String> {
         let attrs = props.get("Attributes").and_then(|v| v.get::<HashMap<String, String>>()).unwrap_or_default();
         let Some(name) = attrs.get("name").cloned() else { continue };
         let modified = props.get("Modified").and_then(|v| v.get::<u64>()).unwrap_or(0);
-        let expires = secret(&conn, &item, &session).await.ok().and_then(|v| jwt_expiry(&v));
+        let expires = secret(&conn, &item, &session)
+            .await
+            .ok()
+            .and_then(|v| jwt_expiry(&v))
+            .or_else(|| attrs.get("expires").and_then(|e| e.parse().ok()).map(|e| SystemTime::UNIX_EPOCH + Duration::from_secs(e)));
         out.push(Info {
+            identity: crate::oidc::Identity::from_attrs(&attrs),
             description: attrs.get("description").cloned().unwrap_or_default(),
             url: attrs.get("url").cloned().unwrap_or_default(),
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(modified),
@@ -166,26 +184,56 @@ pub async fn list() -> Result<Vec<Info>, String> {
     Ok(out)
 }
 
-/// The value, for copying or comparing. Never shown.
-pub async fn lookup(name: &str) -> Result<Option<String>, String> {
+async fn lookup_kind(kind: Kind, name: &str) -> Result<Option<String>, String> {
     let conn = bus().await?;
-    let Some(item) = search(&conn, attrs(Some(name))).await?.into_iter().next() else { return Ok(None) };
+    let Some(item) = search(&conn, attrs(kind, Some(name))).await?.into_iter().next() else { return Ok(None) };
     let session = session(&conn).await?;
     secret(&conn, &item, &session).await.map(Some)
 }
 
+/// The value, for copying, comparing or a command's environment. Never shown.
+pub async fn lookup(name: &str) -> Result<Option<String>, String> {
+    lookup_kind(Kind::Secret, name).await
+}
+
+/// The refresh token of a secret filled by a sign-in. Only for the token endpoint.
+pub async fn lookup_refresh(name: &str) -> Result<Option<String>, String> {
+    lookup_kind(Kind::Refresh, name).await
+}
+
+async fn remove_kind(conn: &gio::DBusConnection, kind: Kind, name: &str) -> Result<HashMap<String, String>, String> {
+    let mut old = HashMap::new();
+    for item in search(conn, attrs(kind, Some(name))).await? {
+        if let Some(a) = properties(conn, &item).await?.get("Attributes").and_then(|v| v.get::<HashMap<String, String>>()) {
+            old = a;
+        }
+        let reply = call(conn, item.as_str(), ITEM_IFACE, "Delete", ().to_variant()).await?;
+        prompt(conn, &reply.child_value(0).get::<ObjectPath>().ok_or("odd Delete reply")?).await?;
+    }
+    Ok(old)
+}
+
+/// Deletes the secret and its refresh token.
 pub async fn remove(name: &str) -> Result<(), String> {
     let conn = bus().await?;
-    for item in search(&conn, attrs(Some(name))).await? {
-        let reply = call(&conn, item.as_str(), ITEM_IFACE, "Delete", ().to_variant()).await?;
-        prompt(&conn, &reply.child_value(0).get::<ObjectPath>().ok_or("odd Delete reply")?).await?;
-    }
+    remove_kind(&conn, Kind::Secret, name).await?;
+    remove_kind(&conn, Kind::Refresh, name).await?;
     Ok(())
 }
 
-/// Stores or replaces, keeping the old description and URL when none is
-/// given.
-pub async fn store(name: &str, value: &str, description: Option<&str>, url: Option<&str>) -> Result<(), String> {
+pub async fn store_refresh(name: &str, token: &str) -> Result<(), String> {
+    let conn = bus().await?;
+    remove_kind(&conn, Kind::Refresh, name).await?;
+    create(&conn, Kind::Refresh, name, token, HashMap::new()).await
+}
+
+pub async fn remove_refresh(name: &str) -> Result<(), String> {
+    remove_kind(&bus().await?, Kind::Refresh, name).await.map(|_| ())
+}
+
+/// Stores or replaces the value. The old attributes are kept, then
+/// `changes` applied: an empty value removes that attribute.
+pub async fn store(name: &str, value: &str, changes: &[(&str, String)]) -> Result<(), String> {
     if !valid_name(name) {
         return Err(format!("invalid name \"{name}\": letters, digits and _, not starting with a digit"));
     }
@@ -193,27 +241,37 @@ pub async fn store(name: &str, value: &str, description: Option<&str>, url: Opti
     if value.is_empty() {
         return Err("empty value".into());
     }
-    let old = list().await?.into_iter().find(|s| s.name == name);
-    let description = description.map(str::to_string).or_else(|| old.as_ref().map(|o| o.description.clone())).unwrap_or_default();
-    let url = url.map(str::to_string).or_else(|| old.as_ref().map(|o| o.url.clone())).unwrap_or_default();
-    remove(name).await?;
     let conn = bus().await?;
-    let session = session(&conn).await?;
-    let mut attrs = attrs(Some(name));
-    for (key, v) in [("description", description), ("url", url)] {
-        if !v.is_empty() {
-            attrs.insert(key.into(), v);
+    let mut fields = remove_kind(&conn, Kind::Secret, name).await?;
+    for (key, v) in changes {
+        if v.is_empty() {
+            fields.remove(*key);
+        } else {
+            fields.insert(key.to_string(), v.clone());
         }
     }
-    let label = format!("codey secret {name}");
+    if !changes.iter().any(|(k, _)| *k == "expires") {
+        fields.remove("expires");
+    }
+    create(&conn, Kind::Secret, name, value, fields).await
+}
+
+async fn create(conn: &gio::DBusConnection, kind: Kind, name: &str, value: &str, mut fields: HashMap<String, String>) -> Result<(), String> {
+    let session = session(conn).await?;
+    fields.extend(attrs(kind, Some(name)));
+    let attrs = fields;
+    let label = match kind {
+        Kind::Secret => format!("codey secret {name}"),
+        Kind::Refresh => format!("codey refresh token for {name}"),
+    };
     let props: HashMap<String, glib::Variant> = HashMap::from([
         ("org.freedesktop.Secret.Item.Label".to_string(), label.to_variant()),
         ("org.freedesktop.Secret.Item.Attributes".to_string(), attrs.to_variant()),
     ]);
     let secret = (session, Vec::<u8>::new(), value.as_bytes().to_vec(), "text/plain".to_string());
-    let reply = call(&conn, DEFAULT_COLLECTION, "org.freedesktop.Secret.Collection", "CreateItem", (props, secret, true).to_variant()).await?;
+    let reply = call(conn, DEFAULT_COLLECTION, "org.freedesktop.Secret.Collection", "CreateItem", (props, secret, true).to_variant()).await?;
     let (_, p) = reply.get::<(ObjectPath, ObjectPath)>().ok_or("odd CreateItem reply")?;
-    if !prompt(&conn, &p).await? {
+    if !prompt(conn, &p).await? {
         return Err("the keyring stayed locked".into());
     }
     Ok(())
