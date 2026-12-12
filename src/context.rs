@@ -16,7 +16,7 @@ fn home() -> PathBuf {
 
 /// Claude Code's folder name for a project: the path with everything but
 /// letters and digits turned into dashes.
-fn project_key(path: &str) -> String {
+pub(crate) fn project_key(path: &str) -> String {
     path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
@@ -198,6 +198,24 @@ mod tests {
     fn project_keys_match_claude_code() {
         assert_eq!(project_key("/home/a/repos-private/codey"), "-home-a-repos-private-codey");
         assert_eq!(project_key("/home/a/.claude/x"), "-home-a--claude-x");
+    }
+
+    #[test]
+    fn start_folder_from_the_transcript_where_claude_filed_it() {
+        let start = std::env::temp_dir().join(format!("codey-start-{}", std::process::id()));
+        let moved = start.join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        let start_s = start.to_string_lossy().into_owned();
+        let filed = std::env::temp_dir().join(format!("codey-projects-{}", std::process::id())).join(project_key(&start_s));
+        std::fs::create_dir_all(&filed).unwrap();
+        let t = filed.join("s.jsonl");
+        let line = |c: &Path| format!("{}\n", json!({ "cwd": c }));
+        std::fs::write(&t, format!("{{}}\n{}{}", line(&start), line(&moved))).unwrap();
+        assert_eq!(crate::claude::start_folder(t.to_str().unwrap()), Some(start_s));
+        std::fs::write(&t, line(&moved)).unwrap();
+        assert_eq!(crate::claude::start_folder(t.to_str().unwrap()), None);
+        std::fs::remove_dir_all(&start).unwrap();
+        std::fs::remove_dir_all(filed.parent().unwrap()).unwrap();
     }
 
     #[test]

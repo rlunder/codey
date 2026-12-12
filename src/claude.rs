@@ -190,6 +190,15 @@ fn head(path: &std::path::Path, bytes: u64) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// The folder the session started in: its transcript's first `cwd`, when
+/// that is the folder Claude Code filed the transcript under (a continued
+/// session's transcript can begin elsewhere) and still exists.
+pub fn start_folder(transcript: &str) -> Option<String> {
+    let path = std::path::Path::new(transcript);
+    let filed = path.parent()?.file_name()?.to_str()?;
+    first_cwd(path).filter(|c| crate::context::project_key(c) == filed && std::path::Path::new(c).is_dir())
+}
+
 fn first_cwd(path: &std::path::Path) -> Option<String> {
     head(path, 256 * 1024).lines().find_map(|line| {
         serde_json::from_str::<serde_json::Value>(line)

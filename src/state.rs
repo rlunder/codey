@@ -50,6 +50,11 @@ impl TabRecord {
         if let Some(w) = self.pane_width.take() {
             self.panel_widths.entry("stage".into()).or_insert(w);
         }
+        if let Some(start) = self.transcript.as_deref().and_then(crate::claude::start_folder)
+            && start != self.cwd
+        {
+            self.cwd = start;
+        }
     }
 
     pub fn new(cwd: String, args: Vec<String>) -> Self {

@@ -776,6 +776,7 @@ impl App {
                 r.transcript = Some(t);
             }
             if event == "SessionStart"
+                && field("source").is_none_or(|s| s == "startup")
                 && let Some(cwd) = field("cwd")
             {
                 r.cwd = cwd;
