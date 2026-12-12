@@ -88,7 +88,7 @@ pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Optio
 }
 
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey sort <spec.json>   (items to sort on the stage; prints the result; see the README)\n  codey debug …   (`codey debug --help`)\n  codey demo <scene.json>   (plays a scripted session in a new tab; see the README)".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey sort <spec.json>   (items to sort on the stage; prints the result; see the README)\n  codey secret ls|has|run|request|check …   (`codey secret --help`)\n  codey debug …   (`codey debug --help`)\n  codey demo <scene.json>   (plays a scripted session in a new tab; see the README)".into()
 }
 
 fn nearest_claude() -> Option<i32> {
@@ -138,7 +138,11 @@ pub fn request_tabless(req: Value) -> Result<Value, String> {
 pub fn cli(args: &[String]) -> Result<String, String> {
     let cmd = args.first().map(String::as_str).unwrap_or_default();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        return Ok(if cmd == "debug" { DEBUG_USAGE.into() } else { usage() });
+        return Ok(match cmd {
+            "debug" => DEBUG_USAGE.into(),
+            "secret" => crate::secret_cli::USAGE.into(),
+            _ => usage(),
+        });
     }
     match cmd {
         "show" | "watch" => {
@@ -198,6 +202,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             let reply = request(json!({ "cmd": "sort", "spec": spec }))?;
             Ok(reply["result"]["summary"].as_str().unwrap_or_default().to_string())
         }
+        "secret" => crate::secret_cli::cli(&args[1..]),
         "restart" => {
             let note = args.get(1).cloned().unwrap_or_default();
             let reply = request(json!({ "cmd": "restart", "note": note }))?;

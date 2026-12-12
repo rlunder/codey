@@ -44,7 +44,8 @@ fn instructions(plugin_lines: &[String]) -> String {
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
         - Pages you make for the stage (mockups, reports, comparison sheets) must work in both light and dark: define colours with `prefers-color-scheme` and set an explicit background in both, never a fixed white page.\n\
         - To put a stage entry inline in your reply, write `⟦codey:#N⟧` on a line of its own in your message text (not in a tool call), N being the number `show` returned (`present: quiet` is fine for entries only meant inline). codey draws the entry under that line, as it was when shown; clicking it opens the stage.\n\
-        - When you talk about code in a reply, link it with `⟦codey:path:LINE-END \"comment\"⟧` in your message text (path relative to the session's folder or absolute; line, end and comment optional; the comment one short sentence). On a line of its own it shows the lines as a snippet with the comment beside them; inside a sentence it is a short link, so leave the comment out there. Clicking either opens the files panel on those lines. Use it instead of bare `file:line` text. `open_file` opens the files panel on code yourself, without waiting for a click."
+        - When you talk about code in a reply, link it with `⟦codey:path:LINE-END \"comment\"⟧` in your message text (path relative to the session's folder or absolute; line, end and comment optional; the comment one short sentence). On a line of its own it shows the lines as a snippet with the comment beside them; inside a sentence it is a short link, so leave the comment out there. Clicking either opens the files panel on those lines. Use it instead of bare `file:line` text. `open_file` opens the files panel on code yourself, without waiting for a click.\n\
+        - Secrets (tokens, passwords, API keys) live in codey's Secrets panel and you never see their values. Never ask {name} to paste one in chat or write one to a file. `codey secret ls` lists what is stored, with expiry for JWTs; use them with `codey secret run NAME[:ENV]... -- command args` (`{{{{NAME}}}}` in args is replaced; the value is masked as *** in the output). When one is missing or expired, call `request_secret` with a reason and, if you know it, the URL where {name} gets a new value; to verify one, `check_secret`."
     );
     for line in plugin_lines {
         text.push_str("\n- ");
@@ -95,6 +96,29 @@ fn tools() -> Value {
                     "comment": { "type": "string", "description": "Optional short note shown as a speech bubble under the marked lines" }
                 },
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "request_secret",
+            "description": "Ask the user to enter or replace a secret (token, password, API key) in codey's Secrets panel and wait. You never see the value: use it afterwards with `codey secret run NAME -- command`. Returns stored or cancelled.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "An environment-variable name, e.g. GITHUB_TOKEN" },
+                    "reason": { "type": "string", "description": "One sentence: what you need it for" },
+                    "description": { "type": "string", "description": "What the secret is, kept with it" },
+                    "url": { "type": "string", "description": "Where the user gets a new value (http or https), kept with it" }
+                },
+                "required": ["name", "reason"]
+            }
+        },
+        {
+            "name": "check_secret",
+            "description": "Ask the user to type the value they expect for a stored secret, to find out whether the stored one is right. Returns match, mismatch, missing or cancelled; never the value.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
             }
         },
         {
@@ -231,6 +255,24 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
                 "The user picked: {}",
                 reply?["label"].as_str().unwrap_or_default()
             ))
+        }
+        "request_secret" | "check_secret" => {
+            let secret = s("name").ok_or("name is required")?;
+            let mut req = json!({ "cmd": if name == "check_secret" { "secret-check" } else { "secret-request" }, "name": secret });
+            for k in ["reason", "description", "url"] {
+                if let Some(v) = s(k) {
+                    req[k] = v.into();
+                }
+            }
+            let stream = ipc::connect()?;
+            if let Ok(clone) = stream.try_clone() {
+                in_flight.lock().map_err(|e| e.to_string())?.insert(key.to_string(), clone);
+            }
+            let reply = ipc::request_on(stream, req);
+            if let Ok(mut map) = in_flight.lock() {
+                map.remove(key);
+            }
+            Ok(format!("{secret}: {}", reply?["status"].as_str().unwrap_or("cancelled")))
         }
         "sort" => {
             let stream = ipc::connect()?;

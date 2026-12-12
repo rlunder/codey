@@ -305,6 +305,7 @@ impl App {
                 }
                 None
             }
+            "secret-request" | "secret-check" => self.secret_ask(&tab, req, conn),
             "ask" => {
                 let question = req["question"].as_str().unwrap_or_default();
                 let options: Vec<(String, Option<String>)> = req["options"]
@@ -417,6 +418,7 @@ impl App {
                     return Some(json!({ "ok": true, "ignored": "not this tab's own claude" }));
                 }
                 if req["event"] == "PreToolUse" {
+                    self.secrets_seen(&tab, &req["data"]);
                     let conn = conn.clone();
                     self.diff_before(&tab, &req["data"], move || reply_later(conn, json!({ "ok": true })));
                     return None;

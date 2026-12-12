@@ -19,16 +19,18 @@ pub enum Panel {
     Stage,
     Files,
     Terminal,
+    Secrets,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 3] = [Panel::Stage, Panel::Files, Panel::Terminal];
+    pub const ALL: [Panel; 4] = [Panel::Stage, Panel::Files, Panel::Terminal, Panel::Secrets];
 
     pub fn name(self) -> &'static str {
         match self {
             Panel::Stage => "stage",
             Panel::Files => "files",
             Panel::Terminal => "terminal",
+            Panel::Secrets => "secrets",
         }
     }
 
@@ -79,11 +81,12 @@ pub fn install_page(file: &str, html: &str) -> String {
 
 pub type OnMessage = fn(&Rc<App>, &Rc<Tab>, &Value);
 
-pub(crate) fn panel_mode(app: &App, tab: &Tab, panel: Panel, mode: &str) {
+pub(crate) fn panel_mode(app: &Rc<App>, tab: &Rc<Tab>, panel: Panel, mode: &str) {
     match panel {
         Panel::Stage => crate::pane::stage_mode(tab, mode),
         Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
         Panel::Terminal => app.shell_mode(tab, mode),
+        Panel::Secrets => app.secrets_mode(tab, mode),
     }
 }
 
@@ -216,7 +219,7 @@ impl App {
                 self.files_refresh(tab);
                 self.diff_shown(tab, true);
             }
-            Panel::Stage | Panel::Terminal => {}
+            Panel::Stage | Panel::Terminal | Panel::Secrets => {}
         }
         self.sync_strip(tab);
     }
@@ -235,6 +238,7 @@ impl App {
             Panel::Stage => self.ensure_web(tab).upcast(),
             Panel::Files => self.ensure_files(tab).upcast(),
             Panel::Terminal => self.ensure_shell(tab).upcast(),
+            Panel::Secrets => self.ensure_secrets(tab).upcast(),
         }
     }
 

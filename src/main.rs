@@ -24,6 +24,9 @@ mod plugin;
 mod record;
 mod refcard;
 mod search;
+mod keyring;
+mod secret_cli;
+mod secrets;
 mod settings;
 mod shell;
 mod stage;
@@ -85,6 +88,7 @@ struct Tab {
     diff: diff::DiffState,
     files: files::FilesState,
     shell: shell::ShellState,
+    secrets: secrets::SecretsState,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -409,6 +413,7 @@ impl App {
                     float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
                     float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
                     float::Panel::Terminal => ("codey-terminal-symbolic", "Terminal (Ctrl+`)"),
+                    float::Panel::Secrets => ("codey-secrets-symbolic", "Secrets"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
@@ -437,6 +442,7 @@ impl App {
             diff: diff::DiffState::default(),
             files: files::FilesState::default(),
             shell: shell::ShellState::default(),
+            secrets: secrets::SecretsState::default(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -1552,6 +1558,7 @@ fn install_icons(display: &gdk::Display) {
     for (name, svg) in [
         ("codey-stage-symbolic.svg", include_str!("../assets/icon/codey-stage-symbolic.svg")),
         ("codey-terminal-symbolic.svg", include_str!("../assets/icon/codey-terminal-symbolic.svg")),
+        ("codey-secrets-symbolic.svg", include_str!("../assets/icon/codey-secrets-symbolic.svg")),
         ("codey-pin-symbolic.svg", include_str!("../assets/icon/codey-pin-symbolic.svg")),
         ("codey-pin-on-symbolic.svg", include_str!("../assets/icon/codey-pin-on-symbolic.svg")),
     ] {
@@ -1813,7 +1820,7 @@ fn main() -> glib::ExitCode {
             }
             return glib::ExitCode::SUCCESS;
         }
-        Some("show" | "watch" | "open" | "ask" | "sort" | "debug" | "restart" | "close") => {
+        Some("show" | "watch" | "open" | "ask" | "sort" | "debug" | "restart" | "close" | "secret") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");
