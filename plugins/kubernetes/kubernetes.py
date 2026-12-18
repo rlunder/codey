@@ -3,9 +3,18 @@
 
 Reads one JSON request on stdin and writes one JSON answer on stdout; see
 "Plug-ins" in codey's README for the protocol.
+
+Without settings, every kubeconfig context is a view. ~/.config/codey/kubernetes.json
+can name environments instead:
+  {"environments": {"dev": {"context": "my-cluster", "namespace": "my-app-dev"},
+                    "prod": {"context": "my-prod-cluster", "namespace": "my-app", "tools": false}}}
+Each is a view, of its namespace only when it has one. The tools then take an
+environment, and one with "tools": false is in the panel only.
 """
 
 import json
+import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +22,7 @@ from datetime import datetime, timezone
 
 SYSTEM = ("kube-", "cert-manager", "cilium", "external-dns", "traefik", "vpa", "openebs", "grafana-cloud")
 KINDS = {"Deployment": "deployment", "StatefulSet": "statefulset", "DaemonSet": "daemonset"}
+MAX_LOG = 6000
 BAD_WAITING = ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError", "InvalidImageName", "RunContainerError")
 
 
@@ -21,6 +31,33 @@ def kubectl(context, *args):
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().splitlines()[-1] if out.stderr.strip() else "kubectl failed")
     return out.stdout
+
+
+def config():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        with open(os.path.join(base, "codey", "kubernetes.json")) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise RuntimeError(f"kubernetes.json: {e}")
+
+
+def environments():
+    return {name: e for name, e in (config().get("environments") or {}).items() if e.get("context")}
+
+
+def target(args):
+    """The context and namespace a tool call is about."""
+    envs = environments()
+    if not envs:
+        return args.get("context") or current_context(), args.get("namespace")
+    allowed = {name: e for name, e in envs.items() if e.get("tools", True)}
+    e = allowed.get(args.get("environment"))
+    if not e:
+        raise RuntimeError(f"unknown environment {args.get('environment')!r}; the tools have: {', '.join(allowed) or 'none'}")
+    return e["context"], e.get("namespace") or args.get("namespace")
 
 
 def contexts():
@@ -229,9 +266,9 @@ def is_system(ns):
     return ns.startswith(SYSTEM)
 
 
-def panel(context):
+def panel(context, namespace=None):
     try:
-        workloads, loose, nodes, events = analyse(context)
+        workloads, loose, nodes, events = analyse(context, namespace)
     except Exception as e:
         return {"summary": f"Can't reach {context}: {e}", "tone": "bad", "groups": [], "refresh": 60}
     trouble = [x for x in workloads if x["trouble"]]
@@ -253,7 +290,7 @@ def panel(context):
             "title": ns,
             "summary": f"{len(xs)}" + (f", {bad} need attention" if bad else ""),
             **({"state": {"label": "attention", "tone": "warn"}} if bad else {}),
-            "open": False,
+            "open": bool(namespace),
             "rows": [workload_row(context, x) for x in xs],
         })
     ready_nodes = sum(1 for x in nodes if x["ready"])
@@ -275,8 +312,7 @@ def panel(context):
 
 
 def health(args):
-    context = args.get("context") or current_context()
-    namespace = args.get("namespace")
+    context, namespace = target(args)
     workloads, loose, nodes, events = analyse(context, namespace)
     lines = [f"Context {context}" + (f", namespace {namespace}" if namespace else "") + f": {plural(len(workloads), 'workload')}, "
              f"{sum(1 for x in nodes if x['ready'])}/{len(nodes)} nodes ready."]
@@ -303,27 +339,112 @@ def health(args):
     return {"text": "\n".join(lines)}
 
 
-TOOLS = [{
-    "name": "health",
-    "description": "Read-only health summary of a Kubernetes cluster: workloads that aren't fully ready with their failing pods, recent warning events and node state. Defaults to kubectl's current context.",
-    "input": {"type": "object", "properties": {
-        "context": {"type": "string", "description": "kubeconfig context; one of the user's contexts"},
-        "namespace": {"type": "string", "description": "only this namespace"},
-    }},
-}]
+def versions(args):
+    context, namespace = target(args)
+    scope = ["-n", namespace] if namespace else ["-A"]
+    items = json.loads(kubectl(context, "get", "deployments,statefulsets,daemonsets", *scope, "-o", "json"))["items"]
+    match = (args.get("match") or "").lower()
+    lines = []
+    for w in sorted(items, key=lambda w: (w["metadata"]["namespace"], w["metadata"]["name"])):
+        if match in w["metadata"]["name"].lower():
+            ready, want = counts(w)
+            images = [c.get("image", "").rsplit("/", 1)[-1] for c in w.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])]
+            lines.append(f"{KINDS[w['kind']]} {w['metadata']['namespace']}/{w['metadata']['name']}: {ready}/{want} ready, {', '.join(images)}")
+    return {"text": "\n".join(lines) or "No workloads match."}
+
+
+def pod(args):
+    context, namespace = target(args)
+    name = args["name"]
+    scope = ["-n", namespace] if namespace else ["-A"]
+    pods = json.loads(kubectl(context, "get", "pods", *scope, "-o", "json"))["items"]
+    found = [p for p in pods if p["metadata"]["name"] == name] or [p for p in pods if p["metadata"]["name"].startswith(name)]
+    if not found:
+        return {"text": f"No pod named or starting with {name} in {namespace or 'any namespace'} ({context})."}
+    found.sort(key=lambda p: not pod_status(p)["trouble"])
+    p, s = found[0], pod_status(found[0])
+    meta, spec = p["metadata"], p.get("spec", {})
+    ns = meta["namespace"]
+    lines = [f"Pod {ns}/{meta['name']} ({context}): {s['reason']}, {plural(s['restarts'], 'restart')}, started {ago(meta.get('creationTimestamp'))}, node {spec.get('nodeName', '?')}"]
+    if len(found) > 1:
+        lines.append("Also matching: " + ", ".join(o["metadata"]["name"] for o in found[1:8]))
+    statuses = {c["name"]: c for c in p.get("status", {}).get("containerStatuses") or []}
+    for c in spec.get("containers", []):
+        st = statuses.get(c["name"], {})
+        state = next(iter(st.get("state") or {}), "unknown")
+        res = c.get("resources", {})
+        lines.append(f"Container {c['name']}: {state}, {plural(st.get('restartCount', 0), 'restart')}, image {c.get('image')}, "
+                     f"requests {json.dumps(res.get('requests') or {})}, limits {json.dumps(res.get('limits') or {})}")
+        now = (st.get("state") or {}).get(state) or {}
+        if now.get("reason") or now.get("message"):
+            lines.append(f"  {now.get('reason', '')}: {now.get('message', '')}".rstrip(": "))
+        term = (st.get("lastState") or {}).get("terminated")
+        if term:
+            lines.append(f"  last exit: {term.get('reason')} (code {term.get('exitCode')}) {ago(term.get('finishedAt'))}")
+    try:
+        events = json.loads(kubectl(context, "get", "events", "-n", ns, "--field-selector", f"involvedObject.name={meta['name']}", "-o", "json"))["items"]
+        if events:
+            lines.append("\nEvents:")
+            lines += [f"- {ago(e.get('lastTimestamp') or e.get('eventTime'))}: {e.get('type')} {e.get('reason')}: {e.get('message', '').strip()[:300]}" for e in events[-12:]]
+    except Exception as e:
+        lines.append(f"\nEvents: could not be read: {e}")
+    tail = max(1, min(int(args.get("lines") or 40), 300))
+    try:
+        logs = kubectl(context, "logs", meta["name"], "-n", ns, "--all-containers", "--prefix", f"--tail={tail}", *(["--previous"] if args.get("previous") else []))
+        logs = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", logs).rstrip()
+        lines.append(f"\nLogs ({'previous run, ' if args.get('previous') else ''}last {tail} lines of each container):\n" + ("… (cut)\n" + logs[-MAX_LOG:] if len(logs) > MAX_LOG else logs or "(empty)"))
+    except Exception as e:
+        lines.append(f"\nLogs: could not be read: {e}")
+    return {"text": "\n".join(lines)}
+
+
+def tools():
+    envs = environments()
+    if envs:
+        names = [name for name, e in envs.items() if e.get("tools", True)]
+        if not names:
+            return []
+        where, required = {"environment": {"type": "string", "enum": names, "description": "the environment"}}, ["environment"]
+        default = ""
+    else:
+        where, required = {"context": {"type": "string", "description": "kubeconfig context; one of the user's contexts"},
+                           "namespace": {"type": "string", "description": "only this namespace"}}, []
+        default = " Defaults to kubectl's current context."
+    return [
+        {"name": "health",
+         "description": "Read-only health summary of a Kubernetes cluster: workloads that aren't fully ready with their failing pods, recent warning events and node state." + default,
+         "input": {"type": "object", "properties": where, "required": required}},
+        {"name": "pod",
+         "description": "One pod, read-only: its state, each container's image, resources and last exit, its events and the last lines of its logs. Takes a pod name or the start of one, and prefers a pod that is in trouble." + default,
+         "input": {"type": "object", "properties": {**where, "name": {"type": "string", "description": "pod name, or the start of it, such as its deployment's name"},
+                                                    "lines": {"type": "integer", "description": "log lines of each container, 40 when left out, 300 at most"},
+                                                    "previous": {"type": "boolean", "description": "logs of the previous run, for a container that crashed"}},
+                   "required": [*required, "name"]}},
+        {"name": "versions",
+         "description": "What is deployed, read-only: each deployment, stateful set and daemon set with its ready count and images." + default,
+         "input": {"type": "object", "properties": {**where, "match": {"type": "string", "description": "only workloads whose name contains this"}}, "required": required}},
+    ]
+
+
+CALLS = {"health": health, "pod": pod, "versions": versions}
 
 
 def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
     if kind == "patterns":
-        views = contexts()
-        out = {"patterns": [], "tools": TOOLS,
-               "panel": {"title": "Kubernetes", "icon": "kubernetes-symbolic.svg", "views": views}}
+        out = {"patterns": [], "tools": tools(),
+               "panel": {"title": "Kubernetes", "icon": "kubernetes-symbolic.svg", "views": list(environments()) or contexts()}}
     elif kind == "panel":
-        out = panel(req.get("view") or current_context())
+        envs = environments()
+        if envs:
+            e = envs.get(req.get("view")) or next(iter(envs.values()))
+            out = panel(e["context"], e.get("namespace"))
+        else:
+            out = panel(req.get("view") or current_context())
     elif kind == "tool":
-        out = health(req.get("arguments") or {}) if req.get("tool") == "health" else {"error": f"unknown tool {req.get('tool')}"}
+        call = CALLS.get(req.get("tool"))
+        out = call(req.get("arguments") or {}) if call else {"error": f"unknown tool {req.get('tool')}"}
     elif kind in ("lookup", "work"):
         out = {"cards": []}
     elif kind == "related":

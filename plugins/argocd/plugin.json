@@ -1,6 +1,6 @@
 {
   "name": "argocd",
-  "description": "Argo CD applications, read-only, through the argocd CLI",
+  "description": "Argo CD applications through the argocd CLI, read-only unless you turn sync on",
   "run": ["python3", "argocd.py"],
   "requires": [["argocd", "account", "get-user-info", "--grpc-web"]],
   "timeout": 45

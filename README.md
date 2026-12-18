@@ -367,7 +367,7 @@ A bare `#1045` is looked up in the tab's GitHub repositories (the tab's folder a
 
 ### Plug-ins
 
-codey itself knows nothing about GitHub, Jira, Kubernetes or Argo CD: all four are plug-ins. A plug-in is a folder with a `plugin.json` and a program in any language. The built-in ones (`plugins/github`, `plugins/jira`, `plugins/kubernetes` and `plugins/argocd`, Python scripts calling `gh`, `jira`, `kubectl` and `argocd`) each have a panel too: GitHub's lists your open pull requests, the ones waiting for your review, and this tab's repository's with their checks, with buttons to open, mark ready and merge (merge asks first); Jira's lists your issues by status: **This sprint** has yours in the open sprint, **All mine** every unresolved one assigned to you, sprint or not, with buttons to open and start them. Kubernetes and Argo CD only read. The Kubernetes panel has a view per kubeconfig context: what needs attention (workloads not fully ready, failing or recently restarted pods), the warning events, each namespace's deployments, stateful sets and daemon sets with their pods, and the nodes; it gives Claude sessions `kubernetes_health`, the same summary as text for a context and namespace. The Argo CD panel (through `argocd … --grpc-web`, on the CLI's current context, so it's on once you're logged in) shows the apps that need attention by what's wrong with them (degraded, missing, out of sync, with errors…), or all apps by project, each opening to its resources that aren't healthy or synced, with a button to open it in Argo CD; app names with their namespace, like `argocd/my-app`, are clickable, and sessions get `argocd_apps`, `argocd_app` and `argocd_diff`. All are packed into codey and unpacked to `~/.local/share/codey/plugins/` at start. Your own go in `~/.config/codey/plugins/<name>/`; one with a built-in's name replaces it. Plug-ins run with your permissions, so codey loads only these two places, never plug-ins from a project folder. **Settings → Plug-ins** lists them: each with a switch, and when expanded, why it isn't working (if it isn't), the commands it needs, the patterns it makes clickable, the line it adds to Claude's instructions and its folder. **Check again** there checks them all again, for example after you log in to `gh`, and picks up a plug-in you've just added. A plug-in you turn off isn't run at all. **Check codey** in the main menu lists them too.
+codey itself knows nothing about GitHub, Jira, Kubernetes or Argo CD: all four are plug-ins. A plug-in is a folder with a `plugin.json` and a program in any language. The built-in ones (`plugins/github`, `plugins/jira`, `plugins/kubernetes` and `plugins/argocd`, Python scripts calling `gh`, `jira`, `kubectl` and `argocd`) each have a panel too: GitHub's lists your open pull requests, the ones waiting for your review, and this tab's repository's with their checks, with buttons to open, mark ready and merge (merge asks first); Jira's lists your issues by status: **This sprint** has yours in the open sprint, **All mine** every unresolved one assigned to you, sprint or not, with buttons to open and start them. Kubernetes only reads, and so does Argo CD unless you turn sync on (see [Environments](#environments-for-kubernetes-and-argo-cd)). The Kubernetes panel has a view per kubeconfig context: what needs attention (workloads not fully ready, failing or recently restarted pods), the warning events, each namespace's deployments, stateful sets and daemon sets with their pods, and the nodes; it gives Claude sessions `kubernetes_health` (the same summary as text for a context and namespace), `kubernetes_pod` (one pod's state, containers, events and last log lines) and `kubernetes_versions` (what is deployed, with its images). The Argo CD panel (through `argocd … --grpc-web`, on the CLI's current context, so it's on once you're logged in) shows the apps that need attention by what's wrong with them (degraded, missing, out of sync, with errors…), or all apps by project, each opening to its resources that aren't healthy or synced, with a button to open it in Argo CD; app names with their namespace, like `argocd/my-app`, are clickable, and sessions get `argocd_apps`, `argocd_app` and `argocd_diff`. All are packed into codey and unpacked to `~/.local/share/codey/plugins/` at start. Your own go in `~/.config/codey/plugins/<name>/`; one with a built-in's name replaces it. Plug-ins run with your permissions, so codey loads only these two places, never plug-ins from a project folder. **Settings → Plug-ins** lists them: each with a switch, and when expanded, why it isn't working (if it isn't), the commands it needs, the patterns it makes clickable, the line it adds to Claude's instructions and its folder. **Check again** there checks them all again, for example after you log in to `gh`, and picks up a plug-in you've just added. A plug-in you turn off isn't run at all. **Check codey** in the main menu lists them too.
 
 ```json
 {
@@ -397,6 +397,40 @@ codey itself knows nothing about GitHub, Jira, Kubernetes or Argo CD: all four a
 **Tools for Claude.** A plug-in that lists `tools` in its `patterns` answer gives them to the Claude sessions in codey, next to `show` and `ask`: `name` is letters, digits and `_`, `input` is the JSON Schema of the arguments (none when left out), and a session sees the tool as `<plug-in>_<name>`. A call reaches the plug-in as a `tool` request and is cut off after the plug-in's `timeout`. A session gets the tools of the plug-ins that are on when it starts; turning a plug-in off stops its tools for running sessions too. Settings → Plug-ins lists each plug-in's tools.
 
 **A panel of its own.** A plug-in that gives a `panel` in its `patterns` answer gets a panel, docked and moved like the others, and a button on the panel strip with the `icon` of its `panel` (an icon name, or an SVG file in the plug-in's folder; one named `…-symbolic.svg` follows the theme's colours; a puzzle piece when left out). codey draws it from the plug-in's `panel` answer: a `summary` line coloured by `tone`, then groups that open and close. A group is `{"title", "summary", "state": {"label", "tone"}, "open", "rows": [row, …]}` and a row is `{"id", "title", "detail", "state": {"label", "tone"}, "note", "rows": [row, …]}`: a row with `rows` opens to them, `note` gives it a + that adds the note to Claude's prompt, and `open` says whether it starts open. A group or row can also have `actions`, `[{"id", "label", "tip", "confirm"}]`: each is a button, and clicking it sends an `action` request with the row's `id` (else its title) as `row` and the action's `id` as `action`, then asks for the panel again. With `confirm`, codey shows that text and asks first; an `{"error"}` answer is shown in a dialog. What you open or close stays that way; `id` (else the title) is what a row is remembered by. `views` are shown as buttons, for a plug-in with more than one thing to show (environments, say), and the chosen one comes as `view`. The panel asks again every `refresh` seconds (60 when left out, 5 at least) while it is showing, and with ↻.
+
+#### Environments for Kubernetes and Argo CD
+
+Without settings, the Kubernetes panel has a view per kubeconfig context and the Argo CD panel shows every app. A settings file for each can name your environments instead, so that the views are `dev`, `qa` and `prod` rather than cluster names, and so that Claude sessions are kept to the environments you choose. Both files are optional and independent; a team can share them, since they hold names only and everyone logs in to `kubectl` and `argocd` as themselves.
+
+`~/.config/codey/kubernetes.json`:
+
+```json
+{
+  "environments": {
+    "dev": { "context": "my-cluster", "namespace": "my-app-dev" },
+    "qa": { "context": "my-cluster", "namespace": "my-app-qa" },
+    "prod": { "context": "my-prod-cluster", "namespace": "my-app", "tools": false }
+  }
+}
+```
+
+Each environment is a view of its `context`, of one `namespace` when it names one. The tools then take an `environment` in place of a context, and only those listed: one with `"tools": false` shows in the panel, but sessions can't ask about it.
+
+`~/.config/codey/argocd.json`:
+
+```json
+{
+  "environments": {
+    "dev": { "projects": ["my-app-dev", "infra-dev"], "sync": true },
+    "qa": { "projects": ["my-app-qa"], "sync": true },
+    "prod": { "projects": ["my-app-prod"], "sync": true, "confirm": true, "tools": false }
+  }
+}
+```
+
+Each environment is a view of the apps in its Argo CD `projects`: those needing attention first, then all of them by project. The tools see only the apps of the environments listed, and none of one with `"tools": false`. `"sync": true` is what makes the plug-in more than read-only: the environment's apps get a **Sync** button (`argocd app sync`, without pruning) and a ↻ that compares with git again, and sessions get `argocd_sync` for them (unless `"tools": false`). The button asks first for an app with manual sync that has something out of sync, and always with `"confirm": true`.
+
+After changing either file, **Check again** in Settings → Plug-ins picks up the views and tools; new sessions get the new tools.
 
 ## The terminal panel
 
