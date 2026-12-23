@@ -774,7 +774,6 @@ impl GapView {
             "image" => (picture(&item.file)?, None),
             "video" => {
                 let stream = gtk::MediaFile::for_filename(&item.file);
-                stream.set_loop(true);
                 stream.set_muted(true);
                 let weak = self.downgrade();
                 stream.connect_invalidate_size(move |_| {
@@ -783,7 +782,16 @@ impl GapView {
                     }
                 });
                 let video = gtk::Video::new();
+                video.set_loop(false);
                 video.set_media_stream(Some(&stream));
+                // Looped by seeking back, not with GTK's loop: on GStreamer 1.28, GTK 4.22
+                // loops by rebuilding the source and never frees the old one, one open file per loop.
+                stream.connect_ended_notify(|s| {
+                    if s.is_ended() {
+                        s.seek(0);
+                        s.play();
+                    }
+                });
                 stream.play();
                 (video.upcast(), Some(stream))
             }
